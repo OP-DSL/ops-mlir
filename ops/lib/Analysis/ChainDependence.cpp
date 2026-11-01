@@ -22,6 +22,7 @@ DatAccesses LoopInfo::accesses() const {
       d.reads = true;
       d.readNonLocal |= a.readNonLocal;
       d.readUnbounded |= a.readUnbounded;
+      d.readDynamic |= a.readDynamic;
       d.readOffsets = std::max(d.readOffsets, a.readOffsets);
       d.readBox = boundingBox(d.readBox, a.readBox);
     }
@@ -148,6 +149,14 @@ llvm::FailureOr<std::vector<LoopInfo>> extractLoops(ChainOp chain) {
         arg.readNonLocal = !reach.pointLocal;
         arg.readBox = footprint(info.range, reach);
         arg.readUnbounded = llvm::any_of(reach.unbounded, [](bool u) { return u; });
+        if (loop.isBodyEmpty()) {
+          arg.readDynamic = true; // unknown
+        } else {
+          Value acc = loop.getAccessorArg(i);
+          loop.getBody().walk([&](ReadDynOp r) {
+            if (r.getAcc() == acc) arg.readDynamic = true;
+          });
+        }
         for (int64_t p = 0; p < stencil.getNumPoints(); ++p) {
           arg.readOffsets += llvm::any_of(stencil.getPoint(p), [](int64_t o) { return o != 0; });
           arg.readPoints.emplace_back(stencil.getPoint(p).begin(), stencil.getPoint(p).end());
@@ -194,8 +203,9 @@ ChainDependence ChainDependence::build(std::vector<LoopInfo> loops) {
         if ((kinds & WAR) && ai.readNonLocal) fusable = false; // i read across points what j overwrites
         if (ai.writeNonLocal || aj.writeNonLocal) fusable = false;
         // The only cross-point conflict is j reading what i stores, and j could evaluate i's kernel there itself.
+        // (A read at data-dependent offsets cannot be redirected to the recomputation.)
         bool recomputable = !fusable && kinds == RAW && dep.loops[i].recomputable && !ai.writeNonLocal && !aj.writes &&
-                            !aj.readUnbounded;
+                            !aj.readUnbounded && !aj.readDynamic;
         auto [it, inserted] = edge.try_emplace(i);
         DepEdge &e = it->second;
         if (inserted) {

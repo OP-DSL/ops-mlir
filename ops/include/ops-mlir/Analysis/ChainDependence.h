@@ -52,6 +52,7 @@ struct ArgInfo {
   bool readNonLocal = false;   ///< reads at a non-zero offset (or with a stride other than 1)
   bool writeNonLocal = false;  ///< writes at a non-zero offset (or with a stride other than 1)
   bool readUnbounded = false;  ///< reads along a whole line (stride other than 1)
+  bool readDynamic = false;    ///< reads at data-dependent offsets (ops.read_dyn), or the body is not materialised
   int readOffsets = 0;         ///< number of non-zero stencil points (reads)
   llvm::SmallVector<llvm::SmallVector<int64_t, 3>, 4> readPoints; ///< the stencil points read (empty if not read)
   Range readBox, writeBox;     ///< footprints; empty when the operand does not read / write
@@ -62,6 +63,7 @@ struct DatAccess {
   bool reads = false, writes = false;
   bool readNonLocal = false, writeNonLocal = false;
   bool readUnbounded = false;
+  bool readDynamic = false;
   int readOffsets = 0;
   Range readBox, writeBox;
 };

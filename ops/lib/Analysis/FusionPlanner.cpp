@@ -420,6 +420,9 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
     out.guarded = groups[g].state.guarded;
     out.range = groups[g].state.range;
     out.recompute = groups[g].recompute;
+    out.numDats = static_cast<int64_t>(groups[g].dats.size());
+    out.numLoads = static_cast<int64_t>(countPoints(groups[g].points));
+    out.cost = groups[g].cost;
     plan.groups.push_back(std::move(out));
     for (int s : groups[g].succ)
       if (--indegree[s] == 0) ready.insert({groups[s].loops.front(), s});

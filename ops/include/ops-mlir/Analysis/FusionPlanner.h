@@ -71,6 +71,8 @@ struct FusedGroup {
   /// (producer, consumer) loop pairs: the consumer recomputes what the producer stores at the points it reads
   /// across (ChainDependence::DepEdge::recomputeDats).
   std::vector<std::pair<size_t, size_t>> recompute;
+  /// The quantities of the group budgets (DAG planner): distinct dats, distinct points read, body operations.
+  int64_t numDats = 0, numLoads = 0, cost = 0;
 };
 
 struct FusionPlan {

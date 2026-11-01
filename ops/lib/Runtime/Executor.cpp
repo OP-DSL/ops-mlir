@@ -100,6 +100,7 @@ OwningOpRef<ModuleOp> canonicalGroup(ModuleOp m, bool keepRanges) {
       loop->removeAttr("ops.fused_loops");
       loop->removeAttr("ops.dead_dats");
       loop->removeAttr("ops.forwarded");
+      loop->removeAttr("ops.group_metrics");
     });
   }
   return copy;
@@ -750,7 +751,12 @@ std::shared_ptr<Plan> Executor::buildPlan(ops_kernel_descriptor **run, int n, co
   if (opts.plan) {
     std::fprintf(stderr, "ops_jit: plan for %d loops: %zu groups\n", n, plan->groups.size());
     for (size_t g = 0; g < plan->groups.size(); ++g) {
-      std::fprintf(stderr, "  group %zu [%s]:", g, plan->groups[g].code ? plan->groups[g].code->entry.c_str() : "OPS");
+      std::fprintf(stderr, "  group %zu [%s]", g, plan->groups[g].code ? plan->groups[g].code->entry.c_str() : "OPS");
+      const std::vector<int64_t> &m = plan->groups[g].recipe.metrics;
+      if (m.size() == 4)
+        std::fprintf(stderr, " {dats %lld, points %lld, ops %lld%s}", (long long)m[0], (long long)m[1], (long long)m[2], m[3] ? ", recomputes" : "");
+      if (!plan->groups[g].recipe.deadDats.empty()) std::fprintf(stderr, " {%zu dead}", plan->groups[g].recipe.deadDats.size());
+      std::fprintf(stderr, ":");
       for (int k : plan->groups[g].recipe.members) std::fprintf(stderr, " %s", run[k]->name);
       std::fprintf(stderr, "\n");
     }

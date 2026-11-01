@@ -142,6 +142,7 @@ bool buildRecipes(const Lifted &lifted, ModuleOp planned, std::vector<GroupRecip
       for (Attribute a : fused) r.members.push_back(static_cast<int>(cast<IntegerAttr>(a).getInt()));
     else
       r.members.push_back(static_cast<int>(loop.getLoopId()));
+    if (auto m = loop->getAttrOfType<DenseI64ArrayAttr>("ops.group_metrics")) r.metrics.assign(m.asArrayRef().begin(), m.asArrayRef().end());
     // Dats whose writes were removed as dead (verify mode does not compare them).
     if (auto dead = loop->getAttrOfType<DenseI64ArrayAttr>("ops.dead_dats"))
       for (int64_t i : dead.asArrayRef()) {

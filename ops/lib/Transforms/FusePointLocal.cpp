@@ -160,6 +160,12 @@ struct FusePointLocalPass : public impl::FusePointLocalBase<FusePointLocalPass> 
     opts.boxRatio = boxRatio;
     opts.placement = placement == "latest" ? FusionOptions::Placement::Latest : FusionOptions::Placement::Earliest;
     FusionPlan plan = planFusion(loops, opts);
+    // The planner's measures of each kernel, for diagnostics and for calibrating the budgets.
+    auto metrics = [&](const FusedGroup &g) {
+      return DenseI64ArrayAttr::get(chain.getContext(), {g.numDats, g.numLoads, g.cost, static_cast<int64_t>(g.recompute.size())});
+    };
+    for (const FusedGroup &g : plan.groups)
+      if (g.loops.size() == 1) loops[g.loops.front()].op->setAttr("ops.group_metrics", metrics(g));
 
     bool identity = true;
     for (size_t g = 0; g < plan.groups.size(); ++g)
@@ -199,6 +205,7 @@ struct FusePointLocalPass : public impl::FusePointLocalBase<FusePointLocalPass> 
       OpBuilder b(before);
       ParLoopOp fused = buildFused(b, loops, g);
       if (!fused) return failure();
+      fused->setAttr("ops.group_metrics", metrics(g));
       finalRange[fused] = g.range;
       for (size_t l : g.loops) toErase.push_back(loops[l].op);
     }
@@ -400,10 +407,34 @@ struct FusePointLocalPass : public impl::FusePointLocalBase<FusePointLocalPass> 
             v = sel.getResult(0);
           }
           r.getResult().replaceAllUsesWith(v);
+          llvm::erase(cloned, r.getOperation());
           r.erase();
           consumedOperands.insert(operandOf.lookup(dat));
           break;
         }
+      }
+      // Every cross-point read of a recomputed dat must have been redirected: a read left behind would see whatever the
+      // producer has or has not stored at that point yet.
+      bool left = false;
+      for (Operation *op : cloned)
+        op->walk([&](Operation *inner) {
+          Value acc;
+          bool cross = false;
+          if (auto r = dyn_cast<ReadOp>(inner)) {
+            acc = r.getAcc();
+            cross = llvm::any_of(r.getOffsets(), [](int64_t o) { return o != 0; });
+          } else if (auto r = dyn_cast<ReadDynOp>(inner)) {
+            acc = r.getAcc();
+            cross = true;
+          }
+          if (!cross) return;
+          Value dat = fusedDat(fused, acc);
+          for (size_t pk : prods->second)
+            if (dat && writesDat(members[pk], dat)) left = true;
+        });
+      if (left) {
+        m.emitError("ops-fuse-point-local: a read across points of a recomputed dat could not be redirected to the recomputation");
+        return nullptr;
       }
     }
     YieldOp::create(b, loc);
