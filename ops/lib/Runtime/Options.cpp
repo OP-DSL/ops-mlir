@@ -55,9 +55,9 @@ bool Options::set(const std::string &name, const std::string &value) {
   if (name == "OPS_JIT_FUSION_RECOMPUTE") return parseBool(value, fusionRecompute);
   if (name == "OPS_JIT_RECOMPUTE_MAX_OFFSETS") return parseInt(value, recomputeMaxOffsets, 0);
   if (name == "OPS_JIT_RECOMPUTE_MAX_COST") return parseInt(value, recomputeMaxCost, 0);
-  if (name == "OPS_JIT_FUSION_MAX_DATS") return parseInt(value, fusionMaxDats, 0);
-  if (name == "OPS_JIT_FUSION_MAX_LOADS") return parseInt(value, fusionMaxLoads, 0);
-  if (name == "OPS_JIT_FUSION_MAX_COST") return parseInt(value, fusionMaxCost, 0);
+  if (name == "OPS_JIT_FUSION_MAX_DATS") return parseInt(value, fusionMaxDats, -1);
+  if (name == "OPS_JIT_FUSION_MAX_LOADS") return parseInt(value, fusionMaxLoads, -1);
+  if (name == "OPS_JIT_FUSION_MAX_COST") return parseInt(value, fusionMaxCost, -1);
   if (name == "OPS_JIT_FUSION_BOX_RATIO") {
     char *end = nullptr;
     double v = std::strtod(value.c_str(), &end);
@@ -195,8 +195,7 @@ std::string Options::codegenDigest() const {
   s += fusionGuarded ? ";guarded=" + std::to_string(fusionBoxRatio) : ";noguarded";
   s += ";deadwrites=" + deadWrites;
   if (fusionRecompute) s += ";recompute=" + std::to_string(recomputeMaxOffsets) + "," + std::to_string(recomputeMaxCost);
-  if (fusionMaxDats || fusionMaxLoads || fusionMaxCost)
-    s += ";budget=" + std::to_string(fusionMaxDats) + "," + std::to_string(fusionMaxLoads) + "," + std::to_string(fusionMaxCost);
+  s += ";budget=" + std::to_string(fusionMaxDats) + "," + std::to_string(fusionMaxLoads) + "," + std::to_string(fusionMaxCost);
   s += ";specialize=" + specialize;
   s += ";printf=" + printfPolicy;
   s += fma ? ";fma" : ";nofma";

@@ -353,9 +353,11 @@ PipelineSettings pipelineSettingsFor(const Options &o, ops_kernel_descriptor *fi
   s.fusionRecompute = o.fusionRecompute && ops_num_procs() == 1;
   s.recomputeMaxOffsets = o.recomputeMaxOffsets;
   s.recomputeMaxCost = o.recomputeMaxCost;
-  s.fusionMaxDats = o.fusionMaxDats;
-  s.fusionMaxLoads = o.fusionMaxLoads;
-  s.fusionMaxCost = o.fusionMaxCost;
+  // Group budgets: -1 is the default of the target (none on the CPU).
+  const bool device = first && first->isdevice;
+  s.fusionMaxDats = o.fusionMaxDats >= 0 ? o.fusionMaxDats : (device ? 40 : 0);
+  s.fusionMaxLoads = o.fusionMaxLoads >= 0 ? o.fusionMaxLoads : 0;
+  s.fusionMaxCost = o.fusionMaxCost >= 0 ? o.fusionMaxCost : (device ? 300 : 0);
   s.specialize = o.specialize;
   s.soa = ops_lazy_soa(first->block->instance) != 0;
   s.fma = o.fma;

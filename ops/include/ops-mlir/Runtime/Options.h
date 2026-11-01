@@ -26,9 +26,12 @@ struct Options {
   bool fusionRecompute = false;  ///< OPS_JIT_FUSION_RECOMPUTE: fuse across stencil reads by recomputing the producer (one process)
   int recomputeMaxOffsets = 16;  ///< OPS_JIT_RECOMPUTE_MAX_OFFSETS
   int recomputeMaxCost = 200;    ///< OPS_JIT_RECOMPUTE_MAX_COST
-  int fusionMaxDats = 0;         ///< OPS_JIT_FUSION_MAX_DATS: group budget (0: no limit)
-  int fusionMaxLoads = 0;        ///< OPS_JIT_FUSION_MAX_LOADS: distinct points read per group (0: no limit)
-  int fusionMaxCost = 0;         ///< OPS_JIT_FUSION_MAX_COST: body operations per group (0: no limit)
+  // Group budgets (0: no limit, -1: the default of the target: none on the CPU; on the GPU 40 dats and 300 operations, from
+  // a fit of the registers of the kernels of CloverLeaf 3D and TGV on an A100: ~25 + 0.11 x operations for double precision,
+  // the kernels with more than 40 dats need about 2 registers per dat).
+  int fusionMaxDats = -1;        ///< OPS_JIT_FUSION_MAX_DATS
+  int fusionMaxLoads = -1;       ///< OPS_JIT_FUSION_MAX_LOADS: distinct points read per group
+  int fusionMaxCost = -1;        ///< OPS_JIT_FUSION_MAX_COST: body operations per group
   std::string specialize = "none"; ///< OPS_JIT_SPECIALIZE: none | ranges | shapes
   bool cache = true;             ///< OPS_JIT_CACHE
   std::string cacheDir;          ///< OPS_JIT_CACHE_DIR (empty: the default location)
