@@ -598,14 +598,20 @@ bool Executor::runJit(OPS_instance *instance, ops_kernel_descriptor **descs, int
   if (opts.tune && plan->declined.empty()) {
     initTuneCandidates();
     TuneState &st = tune_[key];
-    if (st.best.empty()) {
+    // The first occurrence of a run runs as planned (it pays for loading modules and first touches): a run that never comes
+    // back is never tuned.
+    if (++st.seen < 2 && st.chosen < 0 && st.best.empty()) {
+      if (opts.cache && planCache_)
+        if (auto hit = planCache_->lookup("tune-" + key)) st.chosen = std::atoi(hit->payload.c_str());
+    }
+    if (st.seen >= 2 && st.best.empty()) {
       st.best.assign(tuneCandidates_.size(), std::numeric_limits<double>::infinity());
       st.samples.assign(tuneCandidates_.size(), 0);
       if (opts.cache && planCache_)
         if (auto hit = planCache_->lookup("tune-" + key)) st.chosen = std::atoi(hit->payload.c_str());
     }
-    candidate = st.chosen >= 0 ? st.chosen : st.next;
-    if (st.chosen < 0) tuning = &st;
+    candidate = st.chosen >= 0 ? st.chosen : (st.best.empty() ? 0 : st.next);
+    if (st.chosen < 0 && !st.best.empty()) tuning = &st;
     if (candidate > 0 && candidate < static_cast<int>(tuneCandidates_.size())) {
       planOpts_ = &tuneCandidates_[candidate];
       std::string ckey;
@@ -670,7 +676,7 @@ std::shared_ptr<Plan> Executor::planFor(ops_kernel_descriptor **run, int n, cons
 }
 
 /// The candidates of OPS_JIT_TUNE: 0 is the runtime's own options; then traffic placement, traffic with groups of up to 16
-/// loops, recomputation with traffic placement, and no fusion.
+/// loops, and recomputation with traffic placement.
 void Executor::initTuneCandidates() {
   if (!tuneCandidates_.empty()) return;
   const Options &base = options();
@@ -684,9 +690,6 @@ void Executor::initTuneCandidates() {
   Options recompute = traffic;
   recompute.fusionRecompute = true;
   tuneCandidates_.push_back(recompute);
-  Options none = base;
-  none.fusion = false;
-  tuneCandidates_.push_back(none);
 }
 
 /// Device groups return their reductions through device buffers (8 bytes each per warp), initialised with the neutral element:

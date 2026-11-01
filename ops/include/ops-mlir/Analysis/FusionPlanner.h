@@ -41,7 +41,7 @@ struct FusionOptions {
   /// Which legal group a loop joins when the DAG planner has a choice: the earliest (shortest dependence
   /// chains first, most fusion), the latest (keeps loops near their program-order neighbours), or the one the join saves
   /// the most memory traffic with (`traffic`: the bytes of the dats the loop shares with the group, a recomputed dat counted
-  /// as its load; a loop that shares nothing with any group starts its own).
+  /// as its load; a loop that shares nothing with any group joins the earliest legal one, which still saves a launch).
   enum class Placement { Earliest, Latest, Traffic };
   Placement placement = Placement::Earliest;
   /// A guarded group is only formed if volume(bounding box) <= boxRatio * sum(member volumes), so a thin

@@ -111,6 +111,7 @@ private:
     std::vector<int> samples;  ///< per candidate, the times measured
     int chosen = -1;
     int next = 0;
+    int seen = 0;
   };
   std::unordered_map<std::string, TuneState> tune_;
   std::vector<Options> tuneCandidates_;

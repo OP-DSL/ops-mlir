@@ -237,17 +237,16 @@ OPDSL_TEST(FusionPlanner, GuardedJoinNeedsASharedDat) {
 }
 
 OPDSL_TEST(FusionPlanner, TrafficPlacement) {
-  // Loop 2 may join either group (no dependences): earliest puts it with loop 0, which it shares nothing with; traffic puts
-  // it with loop 1, which reads the same dat.
-  std::vector<LoopSpec> q = {loop({rd(0), wr(1)}), loop({rd(2), wr(3)}), loop({rd(2), wr(4)})};
+  // Loop 1 reads loop 0's result across points (its own group). Loop 2 may join either group: earliest puts it with loop 0,
+  // which it shares nothing with; traffic puts it with loop 1, which reads the same dat (5).
+  std::vector<LoopSpec> q = {loop({rd(0), wr(1)}), loop({rd(1, true), rd(5), wr(2)}), loop({rd(5), wr(3)})};
   FusionOptions o;
-  o.maxGroupSize = 2;
-  OPDSL_EXPECT_EQ(plan(q, o), "0,1|2");
+  OPDSL_EXPECT_EQ(plan(q, o), "0,2|1");
   o.placement = FusionOptions::Placement::Traffic;
   OPDSL_EXPECT_EQ(plan(q, o), "0|1,2");
-  // Nothing in common with any group: a group of its own.
+  // Nothing in common with any group: the earliest legal one (a launch saved).
   std::vector<LoopSpec> q2 = {loop({rd(0), wr(1)}), loop({rd(2), wr(3)})};
-  OPDSL_EXPECT_EQ(plan(q2, o), "0|1");
+  OPDSL_EXPECT_EQ(plan(q2, o), "0,1");
 }
 
 OPDSL_TEST(FusionPlanner, GroupBudgets) {

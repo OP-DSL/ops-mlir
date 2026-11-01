@@ -287,6 +287,10 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
     std::vector<size_t> chosenRecompute; // edges (indices into dep.edges) the chosen group recomputes
     const DatAccesses loopAcc = loop.accesses();
     double chosenSaving = 0;
+    int fallback = -1; // traffic placement: the earliest legal group, used if no group shares anything with the loop
+    Range fallbackBox;
+    bool fallbackGuarded = false;
+    std::vector<size_t> fallbackRecompute;
     const double loopVolume = volume(loop.range);
     // Traffic placement: the bytes a join saves, a pass over each dat the loop shares with the group (it is loaded or stored
     // once for both) and over each dat recomputed instead of read.
@@ -387,10 +391,13 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
       }
       if (options.placement == FusionOptions::Placement::Traffic) {
         double s = saving(grp, recomputeEdges);
-        if (s <= chosenSaving) {
-          if (s == 0) whyNot.insert("sharing");
-          continue;
+        if (s == 0 && fallback < 0) {
+          fallback = static_cast<int>(g);
+          fallbackBox = box;
+          fallbackGuarded = guarded;
+          fallbackRecompute = recomputeEdges;
         }
+        if (s <= chosenSaving) continue;
         chosenSaving = s;
       }
       chosen = static_cast<int>(g);
@@ -400,6 +407,13 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
       if (options.placement == FusionOptions::Placement::Earliest) break; // otherwise keep scanning (latest, most traffic)
     }
 
+    if (chosen < 0 && fallback >= 0) {
+      // Nothing shared with any group: joining still saves a launch (CloverLeaf's many small loops on a GPU).
+      chosen = fallback;
+      chosenBox = std::move(fallbackBox);
+      chosenGuarded = fallbackGuarded;
+      chosenRecompute = std::move(fallbackRecompute);
+    }
     if (chosen >= 0) {
       DagGroup &g = groups[chosen];
       g.loops.push_back(j);
