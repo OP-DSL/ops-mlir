@@ -641,12 +641,14 @@ bool Executor::runJit(OPS_instance *instance, ops_kernel_descriptor **descs, int
   if (tuning) {
     if (device && deviceReady()) opdslGpuSynchronize();
     const double t = since(tstart);
-    tuning->best[candidate] = std::min(tuning->best[candidate], t);
-    if (++tuning->samples[candidate] >= opts.tuneSamples) tuning->next = candidate + 1;
+    // The first time a candidate runs it loads its modules and touches its data first: not a sample.
+    if (tuning->samples[candidate]++ > 0) tuning->best[candidate] = std::min(tuning->best[candidate], t);
+    if (tuning->samples[candidate] > opts.tuneSamples) tuning->next = candidate + 1;
     if (tuning->next >= static_cast<int>(tuneCandidates_.size())) {
+      // Another plan replaces the default only if it is clearly faster: short runs are noisy.
       int bestIndex = 0;
       for (size_t c = 1; c < tuning->best.size(); ++c)
-        if (tuning->best[c] < tuning->best[bestIndex]) bestIndex = static_cast<int>(c);
+        if (tuning->best[c] < 0.97 * tuning->best[0] && tuning->best[c] < tuning->best[bestIndex]) bestIndex = static_cast<int>(c);
       tuning->chosen = bestIndex;
       if (opts.cache && planCache_) llvm::consumeError(planCache_->store("tune-" + key, "tune", std::to_string(bestIndex)));
       if (opts.explain || opts.tune > 1) {
