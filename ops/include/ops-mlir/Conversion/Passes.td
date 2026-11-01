@@ -46,7 +46,9 @@ def ConvertOpsToSCF : Pass<"convert-ops-to-scf", "::mlir::ModuleOp"> {
                  Option<"block", "block", "std::string", /*default=*/"\"32,4,1\"",
                         "gpu: thread block size x,y,z (the dimensions the block does not have are folded into x)">,
                  Option<"loopStyle", "loops", "std::string", /*default=*/"\"scf\"",
-                        "cpu: scf (scf.parallel / scf.for, memref accesses) or affine (affine.parallel / affine.for, affine accesses; loops without reductions)">];
+                        "cpu: scf (scf.parallel / scf.for, memref accesses) or affine (affine.parallel / affine.for, affine accesses; loops without reductions)">,
+                 Option<"index32", "index32", "bool", /*default=*/"false",
+                        "gpu: address the dats with 32-bit arithmetic (a flat view per dat, offsets computed in i32 and sign-extended once); only right if every dat has fewer than 2^31 elements">];
   let dependentDialects = ["::ops_mlir::ops::OPSDialect", "::mlir::arith::ArithDialect", "::mlir::func::FuncDialect",
                            "::mlir::gpu::GPUDialect", "::mlir::LLVM::LLVMDialect", "::mlir::memref::MemRefDialect", "::mlir::scf::SCFDialect",
                            "::mlir::affine::AffineDialect"];

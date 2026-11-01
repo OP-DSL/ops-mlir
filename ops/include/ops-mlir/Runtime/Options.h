@@ -37,6 +37,7 @@ struct Options {
   bool cache = true;             ///< OPS_JIT_CACHE
   std::string cacheDir;          ///< OPS_JIT_CACHE_DIR (empty: the default location)
   bool verify = false;           ///< OPS_JIT_VERIFY
+  bool gpuIndex32 = true;        ///< OPS_JIT_GPU_INDEX32: 32-bit address arithmetic in GPU kernels when every dat fits
   bool syncFlush = false;        ///< OPS_JIT_SYNC_FLUSH: wait for the device at the end of every flush (honest timers in applications)
   bool checksum = false;         ///< OPS_JIT_CHECKSUM: print a checksum of every dat a flush wrote, at exit (end-to-end checks)
   bool explain = false;          ///< OPS_JIT_EXPLAIN: print why a loop is not claimed

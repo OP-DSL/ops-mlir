@@ -60,8 +60,8 @@ llvm::Error buildPlan(mlir::OpPassManager &pm, const OptionMap &o) {
   fuse.maxLoops = o.getInt("max-loops", 8);
   fuse.reorder = o.getBool("reorder", true);
   fuse.placement = o.getString("placement", "earliest");
-  if (fuse.placement != "earliest" && fuse.placement != "latest")
-    return pipelineError("option 'placement' must be earliest or latest, got '" + fuse.placement + "'");
+  if (fuse.placement != "earliest" && fuse.placement != "latest" && fuse.placement != "traffic")
+    return pipelineError("option 'placement' must be earliest, latest or traffic, got '" + fuse.placement + "'");
   fuse.guarded = o.getBool("guarded", false);
   std::string ratio = o.getString("box-ratio", "1.0");
   if (llvm::StringRef(ratio).getAsDouble(fuse.boxRatio) || fuse.boxRatio < 1.0)
@@ -178,6 +178,7 @@ llvm::Error buildCUDA(mlir::OpPassManager &pm, const OptionMap &o) {
   lower.soa = o.getBool("soa", false);
   lower.target = "gpu";
   lower.block = block;
+  lower.index32 = o.getBool("index32", false);
 
   pm.addPass(createOpsSpecialize(specialize));
   pm.addPass(createConvertOpsToSCF(lower));
@@ -252,7 +253,7 @@ void registerOPSPipelines(PipelineRegistry &registry) {
                 "fuse loops, forward stores, outline the groups",
                 {{"max-loops", "int", "most loops in a group"},
                  {"reorder", "bool", "let independent loops move past each other"},
-                 {"placement", "string", "earliest or latest"},
+                 {"placement", "string", "earliest, latest or traffic"},
                  {"guarded", "bool", "fuse loops of different ranges over their bounding box"},
                  {"box-ratio", "string", "guarded fusion: largest bounding box volume relative to the members' volumes (a number >= 1)"},
                  {"dead-writes", "string", "off, safe or unsafe: remove stores no later loop of the chain reads"},
@@ -281,7 +282,8 @@ void registerOPSPipelines(PipelineRegistry &registry) {
                  {"specialize", "string", "none, ranges or shapes"},
                  {"soa", "bool", "structure-of-arrays layout of multi-component dats"},
                  {"fma", "bool", "allow fused multiply-adds (contract fast-math flags)"},
-                 {"restrict", "bool", "mark the dat pointers of the kernels noalias (default true)"}},
+                 {"restrict", "bool", "mark the dat pointers of the kernels noalias (default true)"},
+                 {"index32", "bool", "32-bit address arithmetic in the kernels (only if every dat has fewer than 2^31 elements)"}},
                 buildCUDA});
 }
 
@@ -338,6 +340,7 @@ GroupPipeline groupPipeline(bool device, int rank, const PipelineSettings &s) {
     p.options = "chip=" + s.gpuArch + " features=" + s.gpuFeatures + " block=" + block + " specialize=" + s.specialize + " soa=" + soa;
     if (!ptxas.empty()) p.options += " ptxas=" + ptxas;
     if (s.fma) p.options += " fma=true";
+    if (s.gpuIndex32) p.options += " index32=true";
     return p;
   }
   p.name = "ops-jit-cpu";

@@ -337,6 +337,17 @@ void storePlanModule(opdsl::PersistentCache &cache, const std::string &diskKey, 
 }
 
 
+/// Every dat of the instance has fewer than 2^31 elements (components included): GPU code may address them with 32-bit arithmetic.
+bool datsFit32(OPS_instance *instance) {
+  ops_dat_entry *item;
+  TAILQ_FOREACH(item, &instance->OPS_dat_list, entries) {
+    ops_dat d = item->dat;
+    const size_t typeBytes = d->dim > 0 ? static_cast<size_t>(d->elem_size / d->dim) : 1;
+    if (typeBytes == 0 || d->mem / typeBytes >= (size_t(1) << 31)) return false;
+  }
+  return true;
+}
+
 /// The settings of the pipelines for a run whose first loop is `first`: the options of the runtime, the layout of the OPS instance and,
 /// for a device, the chip and the PTX version the toolkit accepts.
 PipelineSettings pipelineSettingsFor(const Options &o, ops_kernel_descriptor *first) {
@@ -367,6 +378,7 @@ PipelineSettings pipelineSettingsFor(const Options &o, ops_kernel_descriptor *fi
   s.gpuBlock = o.gpuBlock;
   s.ptxasOptions = o.ptxasOpts;
   if (first->isdevice) {
+    s.gpuIndex32 = o.gpuIndex32 && datsFit32(first->block->instance);
     s.gpuArch = o.gpuArch.empty() ? opdsl::gpu::cudaDeviceArch() : o.gpuArch;
     s.gpuFeatures = ptxFeature();
   }
@@ -510,7 +522,7 @@ void Executor::printChecksums() const {
 std::string Executor::structuralKey(ops_kernel_descriptor **run, int n, const std::vector<std::vector<int>> &ranges,
                                     const std::vector<const KernelArtifact *> &artifacts, bool soa) {
   opdsl::Hasher h;
-  h.add(options().codegenDigest()).addBool(soa).addInt(kCodeFormat);
+  h.add(options().codegenDigest()).addBool(soa).addInt(kCodeFormat).addBool(n > 0 && datsFit32(run[0]->block->instance));
   std::map<int, int> slotOf;
   std::set<std::string> boundDone;
   for (int k = 0; k < n; ++k) {

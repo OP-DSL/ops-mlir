@@ -79,7 +79,7 @@ def FusePointLocal : Pass<"ops-fuse-point-local", "::mlir::ModuleOp"> {
     Option<"maxLoops", "max-loops", "int64_t", /*default=*/"8", "upper bound on the loops of a group">,
     Option<"reorder", "reorder", "bool", /*default=*/"true", "let independent loops move past each other">,
     Option<"placement", "placement", "std::string", /*default=*/"\"earliest\"",
-           "which legal group a loop joins: earliest or latest">,
+           "which legal group a loop joins: earliest, latest or traffic (the one sharing the most bytes)">,
     Option<"guarded", "guarded", "bool", /*default=*/"false",
            "fuse loops of different ranges over their bounding box (members smaller than the box run under ops.point_in)">,
     Option<"boxRatio", "box-ratio", "double", /*default=*/"1.0",

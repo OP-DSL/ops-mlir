@@ -46,13 +46,14 @@ bool Options::set(const std::string &name, const std::string &value) {
   if (name == "OPS_JIT_FUSION_MAX") return parseInt(value, fusionMax, 1);
   if (name == "OPS_JIT_FUSION_REORDER") return parseBool(value, fusionReorder);
   if (name == "OPS_JIT_FUSION_PLACEMENT") {
-    if (value != "earliest" && value != "latest") return false;
+    if (value != "earliest" && value != "latest" && value != "traffic") return false;
     fusionPlacement = value;
     return true;
   }
   if (name == "OPS_JIT_FUSION_GUARDED") return parseBool(value, fusionGuarded);
   if (name == "OPS_JIT_CHECKSUM") return parseBool(value, checksum);
   if (name == "OPS_JIT_SYNC_FLUSH") return parseBool(value, syncFlush);
+  if (name == "OPS_JIT_GPU_INDEX32") return parseBool(value, gpuIndex32);
   if (name == "OPS_JIT_FUSION_RECOMPUTE") return parseBool(value, fusionRecompute);
   if (name == "OPS_JIT_RECOMPUTE_MAX_OFFSETS") return parseInt(value, recomputeMaxOffsets, 0);
   if (name == "OPS_JIT_RECOMPUTE_MAX_COST") return parseInt(value, recomputeMaxCost, 0);
@@ -155,6 +156,7 @@ Options Options::fromEnvironment() {
                                 "OPS_JIT_DEAD_WRITES",
                                 "OPS_JIT_CHECKSUM",
                                 "OPS_JIT_SYNC_FLUSH",
+                                "OPS_JIT_GPU_INDEX32",
                                 "OPS_JIT_FUSION_RECOMPUTE",
                                 "OPS_JIT_RECOMPUTE_MAX_OFFSETS",
                                 "OPS_JIT_RECOMPUTE_MAX_COST",
@@ -201,6 +203,7 @@ std::string Options::codegenDigest() const {
   s += ";specialize=" + specialize;
   s += ";printf=" + printfPolicy;
   s += fma ? ";fma" : ";nofma";
+  s += gpuIndex32 ? ";index32" : ";index64";
   s += ";gpu=" + gpuBlock + "," + gpuArch + "," + ptxasOpts;
   return s;
 }

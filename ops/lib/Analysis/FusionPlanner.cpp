@@ -286,6 +286,24 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
     bool chosenGuarded = false;
     std::vector<size_t> chosenRecompute; // edges (indices into dep.edges) the chosen group recomputes
     const DatAccesses loopAcc = loop.accesses();
+    double chosenSaving = 0;
+    const double loopVolume = volume(loop.range);
+    // Traffic placement: the bytes a join saves, a pass over each dat the loop shares with the group (it is loaded or stored
+    // once for both) and over each dat recomputed instead of read.
+    auto saving = [&](const DagGroup &grp, const std::vector<size_t> &recomputed) {
+      double bytes = 0;
+      std::set<int> seen;
+      for (const ArgInfo &a : loop.args)
+        if (grp.dats.count(a.dat) && seen.insert(a.dat).second) bytes += loopVolume * static_cast<double>(a.elemBytes);
+      for (size_t ei : recomputed)
+        for (int dat : dep.edges[ei].recomputeDats)
+          for (const ArgInfo &a : loop.args)
+            if (a.dat == dat) {
+              bytes += loopVolume * static_cast<double>(a.elemBytes);
+              break;
+            }
+      return bytes;
+    };
     std::set<std::string> whyNot; // reasons for this loop, for diagnostics
     for (size_t g = firstJoinable; g < groups.size(); ++g) {
       const DagGroup &grp = groups[g];
@@ -367,11 +385,19 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
         whyNot.insert("sharing");
         continue;
       }
+      if (options.placement == FusionOptions::Placement::Traffic) {
+        double s = saving(grp, recomputeEdges);
+        if (s <= chosenSaving) {
+          if (s == 0) whyNot.insert("sharing");
+          continue;
+        }
+        chosenSaving = s;
+      }
       chosen = static_cast<int>(g);
       chosenBox = std::move(box);
       chosenGuarded = guarded;
       chosenRecompute = std::move(recomputeEdges);
-      if (options.placement == FusionOptions::Placement::Earliest) break; // otherwise keep scanning for the latest
+      if (options.placement == FusionOptions::Placement::Earliest) break; // otherwise keep scanning (latest, most traffic)
     }
 
     if (chosen >= 0) {

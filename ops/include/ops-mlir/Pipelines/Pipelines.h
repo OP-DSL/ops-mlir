@@ -51,6 +51,7 @@ struct PipelineSettings {
   // GPU (ops-jit-cuda)
   std::string gpuBlock = "32,4,1"; ///< thread block x,y,z
   std::string gpuArch;             ///< NVVM chip, e.g. sm_80
+  bool gpuIndex32 = false;         ///< 32-bit address arithmetic in the kernels (every dat smaller than 2^31 elements)
   std::string gpuFeatures;         ///< NVVM target features, e.g. +ptx83
   std::string ptxasOptions;
 };

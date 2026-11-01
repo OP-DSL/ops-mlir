@@ -110,6 +110,7 @@ public:
     std::string target; // cpu or gpu
     std::string block;  // gpu: threads per dimension, x,y,z
     bool affine;        // cpu: affine.parallel / affine.for and affine accesses (loops without reductions)
+    bool index32 = false; // gpu: 32-bit address arithmetic over flat views of the dats
   };
 
   GroupLowering(ChainOp chain, ModuleOp module, ParLoopOp loop, Config config, unsigned &formatCounter)
@@ -165,6 +166,14 @@ private:
   bool useAffine = false;
   Value innerIv;
   SmallVector<Value, 3> gpuIvs;
+  // index32: per dat slot a flat view, its offset and memory strides as i32, its shifts as i32; the coordinates as i32.
+  struct Flat {
+    Value view, offset;
+    SmallVector<Value, 4> strides, shifts;
+  };
+  DenseMap<unsigned, Flat> flats;
+  SmallVector<Value, 3> gpuIvs32;
+  Operation *gpuPrologueEnd = nullptr; // the flat views are created before this op (it dominates the body)
   Operation *gpuActive = nullptr; // the scf.if that masks the threads outside the range
   gpu::LaunchOp gpuLaunch;
   SmallVector<int64_t, 3> gpuBlock;
@@ -390,7 +399,10 @@ private:
       Value inside = arith::CmpIOp::create(b, loc, arith::CmpIPredicate::slt, index, rangeValue(2 * d + 1));
       inRange = inRange ? Value(arith::AndIOp::create(b, loc, inRange, inside)) : inside;
     }
+    if (config.index32)
+      for (Value iv : gpuIvs) gpuIvs32.push_back(arith::IndexCastOp::create(b, loc, b.getI32Type(), iv));
     auto active = scf::IfOp::create(b, loc, inRange, /*withElseRegion=*/false);
+    gpuPrologueEnd = active;
     body = &active.getThenRegion().front();
     walkRoot = launch;
     gpuActive = active;
@@ -503,9 +515,61 @@ private:
     return {AffineMap::get(rank, rank, exprs, ctx), operands};
   }
 
+  /// index32: the flat view of a dat slot and its i32 offset, strides and shifts (created once, before the body).
+  const Flat &flatOf(const Accessor &a) {
+    auto it = flats.find(a.slot);
+    if (it != flats.end()) return it->second;
+    OpBuilder pb(gpuPrologueEnd);
+    Location l = loc;
+    auto type = cast<MemRefType>(a.memref.getType());
+    auto meta = memref::ExtractStridedMetadataOp::create(pb, l, a.memref);
+    Flat f;
+    auto i32 = pb.getI32Type();
+    f.offset = arith::IndexCastOp::create(pb, l, i32, meta.getOffset());
+    for (Value s : meta.getStrides()) f.strides.push_back(arith::IndexCastOp::create(pb, l, i32, s));
+    for (unsigned d = 0; d < rank; ++d)
+      f.shifts.push_back(arith::IndexCastOp::create(pb, l, i32, entry->getArgument(shiftBase + a.slot * rank + d)));
+    // A 1-D view of the whole buffer from its base: the offset is part of the i32 index.
+    auto flatType = MemRefType::get({ShapedType::kDynamic}, type.getElementType());
+    Value huge = arith::ConstantIndexOp::create(pb, l, int64_t(1) << 31);
+    f.view = memref::ReinterpretCastOp::create(pb, l, flatType, meta.getBaseBuffer(), OpFoldResult(pb.getIndexAttr(0)),
+                                               ArrayRef<OpFoldResult>{OpFoldResult(huge)}, ArrayRef<OpFoldResult>{OpFoldResult(pb.getIndexAttr(1))});
+    return flats[a.slot] = f;
+  }
+
+  /// index32: the i32 position of an access in the flat view of its dat (no signed wrap: the dats are smaller than 2^31),
+  /// sign-extended to an index once.
+  Value flatIndex(OpBuilder &rb, Location l, const Accessor &a, ArrayRef<int64_t> offsets, ValueRange dyn, int64_t comp) {
+    const Flat &f = flatOf(a);
+    auto i32 = rb.getI32Type();
+    auto nsw = arith::IntegerOverflowFlags::nsw;
+    auto add = [&](Value x, Value y) { return arith::AddIOp::create(rb, l, x, y, nsw).getResult(); };
+    auto mul = [&](Value x, Value y) { return arith::MulIOp::create(rb, l, x, y, nsw).getResult(); };
+    Value pos = f.offset;
+    for (unsigned d = 0; d < rank; ++d) {
+      Value v = f.shifts[d];
+      if (a.strides[d] != 0) v = add(v, gpuIvs32[d]);
+      if (!offsets.empty() && offsets[d] != 0) v = add(v, arith::ConstantIntOp::create(rb, l, offsets[d], 32));
+      if (!dyn.empty()) {
+        Value o = dyn[d];
+        if (o.getType() != i32) o = o.getType().isIndex() ? Value(arith::IndexCastOp::create(rb, l, i32, o)) : Value(arith::TruncIOp::create(rb, l, i32, o));
+        v = add(v, o);
+      }
+      pos = add(pos, mul(v, f.strides[rank - 1 - d]));
+    }
+    if (a.ncomp > 1 && comp != 0) pos = add(pos, mul(arith::ConstantIntOp::create(rb, l, comp, 32), f.strides[rank]));
+    return arith::IndexCastOp::create(rb, l, rb.getIndexType(), pos);
+  }
+
   LogicalResult lowerRead(OpBuilder &rb, ReadOp read) {
     const Accessor *a = accessorOf(read.getAcc());
     if (!a) return read.emitError("access through a value that is not an accessor of the loop");
+    if (gpu && config.index32) {
+      auto load = memref::LoadOp::create(rb, read.getLoc(), flatOf(*a).view,
+                                         ValueRange{flatIndex(rb, read.getLoc(), *a, read.getOffsets(), {}, read.getComp())});
+      read.getResult().replaceAllUsesWith(load);
+      return success();
+    }
     if (useAffine) {
       auto [map, operands] = affineAccess(*a, read.getOffsets(), read.getComp());
       auto load = affine::AffineLoadOp::create(rb, read.getLoc(), a->memref, map, operands);
@@ -520,6 +584,12 @@ private:
   LogicalResult lowerReadDyn(OpBuilder &rb, ReadDynOp dyn) {
     const Accessor *a = accessorOf(dyn.getAcc());
     if (!a) return dyn.emitError("access through a value that is not an accessor of the loop");
+    if (gpu && config.index32) {
+      auto load = memref::LoadOp::create(rb, dyn.getLoc(), flatOf(*a).view,
+                                         ValueRange{flatIndex(rb, dyn.getLoc(), *a, {}, dyn.getOffsets(), dyn.getComp())});
+      dyn.getResult().replaceAllUsesWith(load);
+      return success();
+    }
     auto load = memref::LoadOp::create(rb, dyn.getLoc(), a->memref, memrefIndices(rb, dyn.getLoc(), *a, {}, dyn.getOffsets(), dyn.getComp()));
     dyn.getResult().replaceAllUsesWith(load);
     return success();
@@ -528,6 +598,11 @@ private:
   LogicalResult lowerWrite(OpBuilder &rb, WriteOp write) {
     const Accessor *a = accessorOf(write.getAcc());
     if (!a) return write.emitError("access through a value that is not an accessor of the loop");
+    if (gpu && config.index32) {
+      memref::StoreOp::create(rb, write.getLoc(), write.getValue(), flatOf(*a).view,
+                              ValueRange{flatIndex(rb, write.getLoc(), *a, write.getOffsets(), {}, write.getComp())});
+      return success();
+    }
     if (useAffine) {
       auto [map, operands] = affineAccess(*a, write.getOffsets(), write.getComp());
       affine::AffineStoreOp::create(rb, write.getLoc(), write.getValue(), a->memref, map, operands);
@@ -749,7 +824,7 @@ struct ConvertOpsToSCFPass : public impl::ConvertOpsToSCFBase<ConvertOpsToSCFPas
                              "the groups into modules of their own first");
     if (loopStyle != "scf" && loopStyle != "affine")
       return chain.emitError("option 'loops' must be scf or affine, got '") << loopStyle << "'";
-    GroupLowering::Config config{soa, target, block, loopStyle == "affine"};
+    GroupLowering::Config config{soa, target, block, loopStyle == "affine", index32};
     return GroupLowering(chain, module, loops.front(), std::move(config), formatCounter).run();
   }
 };

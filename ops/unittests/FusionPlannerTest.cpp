@@ -236,6 +236,20 @@ OPDSL_TEST(FusionPlanner, GuardedJoinNeedsASharedDat) {
   OPDSL_EXPECT_EQ(plan(q2, o), "0,1g");
 }
 
+OPDSL_TEST(FusionPlanner, TrafficPlacement) {
+  // Loop 2 may join either group (no dependences): earliest puts it with loop 0, which it shares nothing with; traffic puts
+  // it with loop 1, which reads the same dat.
+  std::vector<LoopSpec> q = {loop({rd(0), wr(1)}), loop({rd(2), wr(3)}), loop({rd(2), wr(4)})};
+  FusionOptions o;
+  o.maxGroupSize = 2;
+  OPDSL_EXPECT_EQ(plan(q, o), "0,1|2");
+  o.placement = FusionOptions::Placement::Traffic;
+  OPDSL_EXPECT_EQ(plan(q, o), "0|1,2");
+  // Nothing in common with any group: a group of its own.
+  std::vector<LoopSpec> q2 = {loop({rd(0), wr(1)}), loop({rd(2), wr(3)})};
+  OPDSL_EXPECT_EQ(plan(q2, o), "0|1");
+}
+
 OPDSL_TEST(FusionPlanner, GroupBudgets) {
   std::vector<LoopSpec> q = {loop({rd(0, true), wr(1)}), loop({rd(1), rd(2, true), wr(3)}), loop({rd(3), wr(4)})};
   FusionOptions o;
@@ -652,19 +666,21 @@ OracleStats runOracle(bool extended, int trials, unsigned seed, bool producers =
       BuiltChain built = buildChain(toSpecs(pr, materialize), 1);
       auto loops = extractLoops(built.chain);
       if (failed(loops)) { st.bad++; if (st.firstBad.empty()) st.firstBad = "extraction failed"; continue; }
-      for (int variant = 0; variant < 8; ++variant) {
+      for (int variant = 0; variant < 10; ++variant) {
         FusionOptions o;
-        o.recompute = variant >= 6;
+        o.recompute = variant >= 6 && variant != 8;
         o.reorder = variant % 2 == 0;
         o.allowGuarded = variant % 3 != 0;
         o.boxRatio = variant < 3 ? 1.0 : 50.0;
         o.maxGroupSize = variant == 5 ? 3 : 8;
         o.placement = variant == 4 ? FusionOptions::Placement::Latest : FusionOptions::Placement::Earliest;
-        if (o.recompute) {
+        if (variant >= 6) {
           o.allowGuarded = true;
           o.boxRatio = 50.0;
           o.reorder = true;
-          o.placement = variant == 7 ? FusionOptions::Placement::Latest : FusionOptions::Placement::Earliest;
+          o.placement = variant == 7 ? FusionOptions::Placement::Latest
+                        : variant >= 8 ? FusionOptions::Placement::Traffic
+                                       : FusionOptions::Placement::Earliest;
         }
         FusionPlan plan = planFusion(*loops, o);
 

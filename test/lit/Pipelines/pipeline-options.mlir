@@ -16,7 +16,7 @@
 // BADLOOPS: option 'loops' must be scf or affine, got 'poly'
 // NEEDAFFINE: option 'affine-passes' needs loops=affine
 // NOPASS: option 'affine-passes':
-// PLACEMENT: option 'placement' must be earliest or latest, got 'middle'
+// PLACEMENT: option 'placement' must be earliest, latest or traffic, got 'middle'
 // NOOPTS: unknown option 'anything' (there are none)
 // CHECK: ops.chain
 ops.chain @empty() {

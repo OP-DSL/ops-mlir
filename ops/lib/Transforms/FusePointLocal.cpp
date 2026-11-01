@@ -129,8 +129,8 @@ struct FusePointLocalPass : public impl::FusePointLocalBase<FusePointLocalPass> 
   using FusePointLocalBase::FusePointLocalBase;
 
   void runOnOperation() override {
-    if (placement != "earliest" && placement != "latest") {
-      getOperation().emitError("ops-fuse-point-local: unknown placement '") << placement << "' (earliest or latest)";
+    if (placement != "earliest" && placement != "latest" && placement != "traffic") {
+      getOperation().emitError("ops-fuse-point-local: unknown placement '") << placement << "' (earliest, latest or traffic)";
       return signalPassFailure();
     }
     for (ChainOp chain : getOperation().getOps<ChainOp>())
@@ -158,7 +158,9 @@ struct FusePointLocalPass : public impl::FusePointLocalBase<FusePointLocalPass> 
     opts.maxGroupLoads = maxLoads;
     opts.maxGroupCost = maxCost;
     opts.boxRatio = boxRatio;
-    opts.placement = placement == "latest" ? FusionOptions::Placement::Latest : FusionOptions::Placement::Earliest;
+    opts.placement = placement == "latest"    ? FusionOptions::Placement::Latest
+                     : placement == "traffic" ? FusionOptions::Placement::Traffic
+                                              : FusionOptions::Placement::Earliest;
     FusionPlan plan = planFusion(loops, opts);
     // The planner's measures of each kernel, for diagnostics and for calibrating the budgets.
     auto metrics = [&](const FusedGroup &g) {
