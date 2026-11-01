@@ -22,13 +22,14 @@ struct Options {
   std::string fusionPlacement = "earliest"; ///< OPS_JIT_FUSION_PLACEMENT
   bool fusionGuarded = false;    ///< OPS_JIT_FUSION_GUARDED: fuse loops of different ranges over their bounding box
   double fusionBoxRatio = 1.0;   ///< OPS_JIT_FUSION_BOX_RATIO: largest box volume / sum of the members' volumes
-  std::string deadWrites = "off"; ///< OPS_JIT_DEAD_WRITES: off | safe | unsafe (ops-eliminate-dead-writes)
+  std::string deadWrites = "safe"; ///< OPS_JIT_DEAD_WRITES: off | safe | unsafe (ops-eliminate-dead-writes)
   bool fusionRecompute = false;  ///< OPS_JIT_FUSION_RECOMPUTE: fuse across stencil reads by recomputing the producer (one process)
   int recomputeMaxOffsets = 16;  ///< OPS_JIT_RECOMPUTE_MAX_OFFSETS
   int recomputeMaxCost = 200;    ///< OPS_JIT_RECOMPUTE_MAX_COST
-  // Group budgets (0: no limit, -1: the default of the target: none on the CPU; on the GPU 40 dats and 300 operations, from
-  // a fit of the registers of the kernels of CloverLeaf 3D and TGV on an A100: ~25 + 0.11 x operations for double precision,
-  // the kernels with more than 40 dats need about 2 registers per dat).
+  // Group budgets (0: no limit, -1: the default of the target). GPU: 40 dats and 300 operations, from a fit of the registers
+  // of the kernels of CloverLeaf 3D and TGV on an A100 (~25 + 0.11 x operations for double precision; the kernels with more
+  // than 40 dats need about 2 registers per dat). CPU: 6 dats (CloverLeaf and TGV on 48 cores: larger groups lose up to 14%
+  // on TGV, the best for CloverLeaf, 8, is within 1%).
   int fusionMaxDats = -1;        ///< OPS_JIT_FUSION_MAX_DATS
   int fusionMaxLoads = -1;       ///< OPS_JIT_FUSION_MAX_LOADS: distinct points read per group
   int fusionMaxCost = -1;        ///< OPS_JIT_FUSION_MAX_COST: body operations per group
