@@ -464,6 +464,13 @@ void Executor::execute(OPS_instance *instance, ops_kernel_descriptor **descs, in
     if (!runJit(instance, descs + i, j - i, runArtifacts)) ops_lazy_execute_default(instance, descs + i, j - i);
     i = j;
   }
+  // Kernels are launched asynchronously: an application timer read right after the flush would not include them.
+  if (opts.syncFlush && deviceReady())
+    for (int k = 0; k < n; ++k)
+      if (descs[k]->isdevice) {
+        opdslGpuSynchronize();
+        break;
+      }
   if (opts.checksum) recordChecksums(descs, n);
 }
 

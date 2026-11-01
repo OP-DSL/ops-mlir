@@ -36,6 +36,7 @@ struct Options {
   bool cache = true;             ///< OPS_JIT_CACHE
   std::string cacheDir;          ///< OPS_JIT_CACHE_DIR (empty: the default location)
   bool verify = false;           ///< OPS_JIT_VERIFY
+  bool syncFlush = false;        ///< OPS_JIT_SYNC_FLUSH: wait for the device at the end of every flush (honest timers in applications)
   bool checksum = false;         ///< OPS_JIT_CHECKSUM: print a checksum of every dat a flush wrote, at exit (end-to-end checks)
   bool explain = false;          ///< OPS_JIT_EXPLAIN: print why a loop is not claimed
   bool plan = false;             ///< OPS_JIT_PLAN: print the groups

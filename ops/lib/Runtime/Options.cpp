@@ -52,6 +52,7 @@ bool Options::set(const std::string &name, const std::string &value) {
   }
   if (name == "OPS_JIT_FUSION_GUARDED") return parseBool(value, fusionGuarded);
   if (name == "OPS_JIT_CHECKSUM") return parseBool(value, checksum);
+  if (name == "OPS_JIT_SYNC_FLUSH") return parseBool(value, syncFlush);
   if (name == "OPS_JIT_FUSION_RECOMPUTE") return parseBool(value, fusionRecompute);
   if (name == "OPS_JIT_RECOMPUTE_MAX_OFFSETS") return parseInt(value, recomputeMaxOffsets, 0);
   if (name == "OPS_JIT_RECOMPUTE_MAX_COST") return parseInt(value, recomputeMaxCost, 0);
@@ -153,6 +154,7 @@ Options Options::fromEnvironment() {
                                 "OPS_JIT_FUSION_BOX_RATIO",
                                 "OPS_JIT_DEAD_WRITES",
                                 "OPS_JIT_CHECKSUM",
+                                "OPS_JIT_SYNC_FLUSH",
                                 "OPS_JIT_FUSION_RECOMPUTE",
                                 "OPS_JIT_RECOMPUTE_MAX_OFFSETS",
                                 "OPS_JIT_RECOMPUTE_MAX_COST",

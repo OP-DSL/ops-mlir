@@ -70,6 +70,7 @@ same from code, before the first loop):
 | `OPS_JIT_GPU_ARCH` | the device | e.g. `sm_80` |
 | `OPS_JIT_PTXAS_OPTS` | | e.g. `-v` to see register use |
 | `OPS_JIT_SYNC` | 0 | synchronise after every GPU launch (debugging) |
+| `OPS_JIT_SYNC_FLUSH` | 0 | wait for the GPU at the end of every flush: an application's own timer (`ops_timers` does not synchronise) then includes the kernels; use it when measuring |
 | `OPS_JIT_FMA` | 0 | let the CPU code generator fuse multiply-adds (no measurable gain on the machines tried; the last bits of the results change, so `OPS_JIT_VERIFY` reports differences) |
 | `OPS_JIT_LOOPS` | scf | `affine`: the CPU lowering goes through the affine dialect (`affine.parallel`, `affine.for`, `affine.load/store`) until `lower-affine`; for transformations that work on affine loops. Loops with reductions and the GPU keep the scf form (see "The affine path") |
 | `OPS_JIT_AFFINE_PASSES` | none | a pass pipeline run on the affine form (implies `OPS_JIT_LOOPS=affine`), e.g. `func.func(affine-loop-unroll{unroll-factor=4})`; write `+` for a comma and `;` for a blank (the option syntax of the pipelines uses those), e.g. `func.func(affine-loop-tile{tile-sizes=32+32})` |

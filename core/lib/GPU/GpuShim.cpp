@@ -228,6 +228,10 @@ void mgpuStreamSynchronize(void *stream) {
   ensureContext();
   check(driver.cuStreamSynchronize(stream), "cuStreamSynchronize");
 }
+void opdslGpuSynchronize() {
+  ensureContext();
+  check(driver.cuCtxSynchronize(), "cuCtxSynchronize");
+}
 void mgpuStreamWaitEvent(void *, void *) {}
 void *mgpuEventCreate() { return nullptr; }
 void mgpuEventDestroy(void *) {}

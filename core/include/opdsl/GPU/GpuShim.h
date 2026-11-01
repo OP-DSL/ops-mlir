@@ -57,6 +57,8 @@ void mgpuMemFree(void *ptr, void *stream);
 void mgpuMemcpy(void *dst, void *src, size_t sizeBytes, void *stream);
 void mgpuMemset32(void *dst, unsigned int value, size_t count, void *stream);
 void mgpuSetDefaultDevice(int32_t device);
+/// Waits for all work of the current context (not an upstream mgpu symbol: used by the executor, OPS_JIT_SYNC_FLUSH).
+void opdslGpuSynchronize();
 }
 
 #endif // OPDSL_GPU_GPUSHIM_H
