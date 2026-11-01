@@ -57,7 +57,7 @@ same from code, before the first loop):
 | `OPS_JIT_FUSION` | 1 | 0: one group per loop |
 | `OPS_JIT_FUSION_MAX` | 8 | most loops in a group |
 | `OPS_JIT_FUSION_REORDER`, `_PLACEMENT` | 1, earliest | planner options (see `design.md`) |
-| `OPS_JIT_FUSION_GUARDED` | 0 | 1: loops of different ranges may share a kernel over their bounding box (members smaller than the box run under a guard); only if they share a dat |
+| `OPS_JIT_FUSION_GUARDED` | 1 | loops of different ranges may share a kernel over their bounding box (members smaller than the box run under a guard), if they share a dat and the box is at most `OPS_JIT_FUSION_BOX_RATIO` times the members' volume; 0: equal ranges only |
 | `OPS_JIT_FUSION_BOX_RATIO` | 1.0 | guarded fusion: largest bounding-box volume relative to the sum of the members' volumes |
 | `OPS_JIT_FUSION_RECOMPUTE` | 0 | 1: fuse a loop that reads another loop's result at neighbouring points by recomputing the producer there (ignored with more than one MPI process); `OPS_JIT_RECOMPUTE_MAX_OFFSETS` (16) and `OPS_JIT_RECOMPUTE_MAX_COST` (200 operations) bound the extra work |
 | `OPS_JIT_FUSION_MAX_DATS`, `_MAX_LOADS`, `_MAX_COST` | -1 (target default) | group budgets: distinct dats, distinct points read (dat and offset, recomputation included), body operations; 0 is no limit. Default: 6 dats on the CPU, 40 dats and 300 operations on the GPU (a register fit, `OPS_JIT_GPU_REGS=1` prints each kernel's registers) |

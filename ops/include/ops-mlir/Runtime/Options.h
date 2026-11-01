@@ -20,7 +20,7 @@ struct Options {
   int fusionMax = 8;             ///< OPS_JIT_FUSION_MAX
   bool fusionReorder = true;     ///< OPS_JIT_FUSION_REORDER
   std::string fusionPlacement = "earliest"; ///< OPS_JIT_FUSION_PLACEMENT
-  bool fusionGuarded = false;    ///< OPS_JIT_FUSION_GUARDED: fuse loops of different ranges over their bounding box
+  bool fusionGuarded = true;     ///< OPS_JIT_FUSION_GUARDED: fuse loops of different ranges over their bounding box
   double fusionBoxRatio = 1.0;   ///< OPS_JIT_FUSION_BOX_RATIO: largest box volume / sum of the members' volumes
   std::string deadWrites = "safe"; ///< OPS_JIT_DEAD_WRITES: off | safe | unsafe (ops-eliminate-dead-writes)
   bool fusionRecompute = false;  ///< OPS_JIT_FUSION_RECOMPUTE: fuse across stencil reads by recomputing the producer (one process)
