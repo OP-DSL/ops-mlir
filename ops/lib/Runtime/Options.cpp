@@ -53,6 +53,8 @@ bool Options::set(const std::string &name, const std::string &value) {
   if (name == "OPS_JIT_FUSION_GUARDED") return parseBool(value, fusionGuarded);
   if (name == "OPS_JIT_CHECKSUM") return parseBool(value, checksum);
   if (name == "OPS_JIT_SYNC_FLUSH") return parseBool(value, syncFlush);
+  if (name == "OPS_JIT_TUNE") return parseInt(value, tune, 0);
+  if (name == "OPS_JIT_TUNE_SAMPLES") return parseInt(value, tuneSamples, 1);
   if (name == "OPS_JIT_GPU_INDEX32") return parseBool(value, gpuIndex32);
   if (name == "OPS_JIT_FUSION_RECOMPUTE") return parseBool(value, fusionRecompute);
   if (name == "OPS_JIT_RECOMPUTE_MAX_OFFSETS") return parseInt(value, recomputeMaxOffsets, 0);
@@ -156,6 +158,8 @@ Options Options::fromEnvironment() {
                                 "OPS_JIT_DEAD_WRITES",
                                 "OPS_JIT_CHECKSUM",
                                 "OPS_JIT_SYNC_FLUSH",
+                                "OPS_JIT_TUNE",
+                                "OPS_JIT_TUNE_SAMPLES",
                                 "OPS_JIT_GPU_INDEX32",
                                 "OPS_JIT_FUSION_RECOMPUTE",
                                 "OPS_JIT_RECOMPUTE_MAX_OFFSETS",

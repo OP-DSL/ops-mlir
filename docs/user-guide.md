@@ -56,7 +56,9 @@ same from code, before the first loop):
 | `OPS_JIT_CPU` | omp | `seq`: no OpenMP in generated code |
 | `OPS_JIT_FUSION` | 1 | 0: one group per loop |
 | `OPS_JIT_FUSION_MAX` | 8 | most loops in a group |
-| `OPS_JIT_FUSION_REORDER`, `_PLACEMENT` | 1, earliest | planner options (see `design.md`) |
+| `OPS_JIT_FUSION_REORDER`, `_PLACEMENT` | 1, earliest | planner options (see `design.md`); placement `traffic`: a loop joins the legal group it shares the most bytes with, and starts its own if it shares nothing |
+| `OPS_JIT_TUNE`, `OPS_JIT_TUNE_SAMPLES` | 0, 2 | 1: time candidate plans (the options given, traffic placement, traffic with groups of 16, recomputation, no fusion) on the first occurrences of each run and keep the fastest (the choice is stored in the cache directory, so a later run does not tune again); 2: also print the choices |
+| `OPS_JIT_GPU_INDEX32` | 1 | 32-bit address arithmetic in GPU kernels when every dat has fewer than 2^31 elements |
 | `OPS_JIT_FUSION_GUARDED` | 1 | loops of different ranges may share a kernel over their bounding box (members smaller than the box run under a guard), if they share a dat and the box is at most `OPS_JIT_FUSION_BOX_RATIO` times the members' volume; 0: equal ranges only |
 | `OPS_JIT_FUSION_BOX_RATIO` | 1.0 | guarded fusion: largest bounding-box volume relative to the sum of the members' volumes |
 | `OPS_JIT_FUSION_RECOMPUTE` | 0 | 1: fuse a loop that reads another loop's result at neighbouring points by recomputing the producer there (ignored with more than one MPI process); `OPS_JIT_RECOMPUTE_MAX_OFFSETS` (16) and `OPS_JIT_RECOMPUTE_MAX_COST` (200 operations) bound the extra work |

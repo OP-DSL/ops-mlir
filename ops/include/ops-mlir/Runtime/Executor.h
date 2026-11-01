@@ -98,6 +98,23 @@ private:
   std::map<std::string, std::pair<double, double>> checksums_; ///< OPS_JIT_CHECKSUM: dat name -> (sum, sum of |x|)
   void recordChecksums(ops_kernel_descriptor **descs, int n);
   int deviceState_ = -1; ///< -1 unknown, 0 no device, 1 ready
+
+  // Planning options: the runtime's, or those of the candidate being tried (OPS_JIT_TUNE).
+  const Options *planOpts_ = nullptr;
+  const Options &planOptions() const;
+  /// The plan for a run under the current planning options (built and cached on a miss). `key` receives its plan key.
+  std::shared_ptr<Plan> planFor(ops_kernel_descriptor **run, int n, const std::vector<std::vector<int>> &ranges,
+                                const std::vector<const KernelArtifact *> &artifacts, bool soa, std::string &key);
+  /// OPS_JIT_TUNE: per run (plan key under the runtime's options) the candidate plans tried, their best times, the choice.
+  struct TuneState {
+    std::vector<double> best;  ///< per candidate, the shortest time measured (inf: not yet)
+    std::vector<int> samples;  ///< per candidate, the times measured
+    int chosen = -1;
+    int next = 0;
+  };
+  std::unordered_map<std::string, TuneState> tune_;
+  std::vector<Options> tuneCandidates_;
+  void initTuneCandidates();
   void *scratch_ = nullptr;
   size_t scratchBytes_ = 0;
   /// Device memory for the reduction buffers of a group (grows, never shrinks).

@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <set>
 
 namespace ops_mlir::runtime {
@@ -522,7 +523,7 @@ void Executor::printChecksums() const {
 std::string Executor::structuralKey(ops_kernel_descriptor **run, int n, const std::vector<std::vector<int>> &ranges,
                                     const std::vector<const KernelArtifact *> &artifacts, bool soa) {
   opdsl::Hasher h;
-  h.add(options().codegenDigest()).addBool(soa).addInt(kCodeFormat).addBool(n > 0 && datsFit32(run[0]->block->instance));
+  h.add(planOptions().codegenDigest()).addBool(soa).addInt(kCodeFormat).addBool(n > 0 && datsFit32(run[0]->block->instance));
   std::map<int, int> slotOf;
   std::set<std::string> boundDone;
   for (int k = 0; k < n; ++k) {
@@ -537,7 +538,7 @@ std::string Executor::structuralKey(ops_kernel_descriptor **run, int n, const st
         h.addInt(arg.stencil->points).addInt(arg.stencil->type);
         for (int p = 0; p < arg.stencil->points * arg.stencil->dims; ++p) h.addInt(arg.stencil->stencil[p]);
         for (int dd = 0; dd < arg.stencil->dims; ++dd) h.addInt(arg.stencil->stride[dd]);
-        if (options().specialize == "shapes")
+        if (planOptions().specialize == "shapes")
           for (int dd = 0; dd < d->block->dims; ++dd) h.addInt(arg.dat->size[dd]);
       } else if (arg.argtype == OPS_ARG_GBL) {
         // ops_arg_reduce does not set elem_size (it holds whatever was in memory): a reduction is described by the type of its handle.
@@ -588,18 +589,36 @@ bool Executor::runJit(OPS_instance *instance, ops_kernel_descriptor **descs, int
   if (m == 0) return true;
 
   const bool soa = ops_lazy_soa(instance) != 0;
-  std::string key = structuralKey(run.data(), m, ranges, artifacts, soa);
-  std::shared_ptr<Plan> plan;
-  auto it = plans_.find(key);
-  if (it != plans_.end()) {
-    plan = it->second;
-    stats_.planHits++;
-  } else {
-    ScopedTime timer(stats_.tPlan);
-    plan = buildPlan(run.data(), m, ranges, artifacts, key);
-    plans_[key] = plan;
+  std::string key;
+  std::shared_ptr<Plan> plan = planFor(run.data(), m, ranges, artifacts, soa, key);
+
+  // OPS_JIT_TUNE: the same run comes back (every time step); try each candidate plan on its first occurrences, keep the fastest.
+  TuneState *tuning = nullptr;
+  int candidate = -1;
+  if (opts.tune && plan->declined.empty()) {
+    initTuneCandidates();
+    TuneState &st = tune_[key];
+    if (st.best.empty()) {
+      st.best.assign(tuneCandidates_.size(), std::numeric_limits<double>::infinity());
+      st.samples.assign(tuneCandidates_.size(), 0);
+      if (opts.cache && planCache_)
+        if (auto hit = planCache_->lookup("tune-" + key)) st.chosen = std::atoi(hit->payload.c_str());
+    }
+    candidate = st.chosen >= 0 ? st.chosen : st.next;
+    if (st.chosen < 0) tuning = &st;
+    if (candidate > 0 && candidate < static_cast<int>(tuneCandidates_.size())) {
+      planOpts_ = &tuneCandidates_[candidate];
+      std::string ckey;
+      std::shared_ptr<Plan> cplan = planFor(run.data(), m, ranges, artifacts, soa, ckey);
+      planOpts_ = nullptr;
+      if (cplan->declined.empty()) plan = cplan;
+    }
   }
   if (!plan->declined.empty()) return false;
+
+  const bool device = run[0]->isdevice != 0;
+  if (tuning && device && deviceReady()) opdslGpuSynchronize();
+  auto tstart = Clock::now();
 
   std::vector<ops_dat> slots = datSlots(run.data(), m);
   for (Plan::Group &g : plan->groups) {
@@ -612,7 +631,62 @@ bool Executor::runJit(OPS_instance *instance, ops_kernel_descriptor **descs, int
     }
     runGroup(instance, *plan, g, run.data(), ranges, slots, soa);
   }
+
+  if (tuning) {
+    if (device && deviceReady()) opdslGpuSynchronize();
+    const double t = since(tstart);
+    tuning->best[candidate] = std::min(tuning->best[candidate], t);
+    if (++tuning->samples[candidate] >= opts.tuneSamples) tuning->next = candidate + 1;
+    if (tuning->next >= static_cast<int>(tuneCandidates_.size())) {
+      int bestIndex = 0;
+      for (size_t c = 1; c < tuning->best.size(); ++c)
+        if (tuning->best[c] < tuning->best[bestIndex]) bestIndex = static_cast<int>(c);
+      tuning->chosen = bestIndex;
+      if (opts.cache && planCache_) llvm::consumeError(planCache_->store("tune-" + key, "tune", std::to_string(bestIndex)));
+      if (opts.explain || opts.tune > 1) {
+        std::fprintf(stderr, "ops_jit: tuned a run of %d loops starting with %s: candidate %d (", m, run[0]->name, bestIndex);
+        for (size_t c = 0; c < tuning->best.size(); ++c) std::fprintf(stderr, "%s%.4g", c ? " " : "", tuning->best[c]);
+        std::fprintf(stderr, " s)\n");
+      }
+    }
+  }
   return true;
+}
+
+const Options &Executor::planOptions() const { return planOpts_ ? *planOpts_ : options(); }
+
+std::shared_ptr<Plan> Executor::planFor(ops_kernel_descriptor **run, int n, const std::vector<std::vector<int>> &ranges,
+                                        const std::vector<const KernelArtifact *> &artifacts, bool soa, std::string &key) {
+  key = structuralKey(run, n, ranges, artifacts, soa);
+  auto it = plans_.find(key);
+  if (it != plans_.end()) {
+    stats_.planHits++;
+    return it->second;
+  }
+  ScopedTime timer(stats_.tPlan);
+  std::shared_ptr<Plan> plan = buildPlan(run, n, ranges, artifacts, key);
+  plans_[key] = plan;
+  return plan;
+}
+
+/// The candidates of OPS_JIT_TUNE: 0 is the runtime's own options; then traffic placement, traffic with groups of up to 16
+/// loops, recomputation with traffic placement, and no fusion.
+void Executor::initTuneCandidates() {
+  if (!tuneCandidates_.empty()) return;
+  const Options &base = options();
+  tuneCandidates_.push_back(base);
+  Options traffic = base;
+  traffic.fusionPlacement = "traffic";
+  tuneCandidates_.push_back(traffic);
+  Options big = traffic;
+  big.fusionMax = std::max(16, base.fusionMax);
+  tuneCandidates_.push_back(big);
+  Options recompute = traffic;
+  recompute.fusionRecompute = true;
+  tuneCandidates_.push_back(recompute);
+  Options none = base;
+  none.fusion = false;
+  tuneCandidates_.push_back(none);
 }
 
 /// Device groups return their reductions through device buffers (8 bytes each per warp), initialised with the neutral element:
@@ -699,7 +773,7 @@ void Executor::runGroup(OPS_instance *instance, const Plan &plan, const Plan::Gr
 
 std::shared_ptr<Plan> Executor::buildPlan(ops_kernel_descriptor **run, int n, const std::vector<std::vector<int>> &ranges,
                                           const std::vector<const KernelArtifact *> &artifacts, const std::string &planKey) {
-  const Options &opts = options();
+  const Options &opts = planOptions();
   stats_.planBuilds++;
   auto plan = std::make_shared<Plan>();
   auto fail = [&](const std::string &why) {
@@ -788,7 +862,7 @@ std::shared_ptr<Plan> Executor::buildPlan(ops_kernel_descriptor **run, int n, co
 
 /// Compiles each group of the planned module (memory cache, disk cache, or the pipeline); a group that cannot be compiled runs with OPS.
 void Executor::compileGroups(Plan &plan, std::vector<GroupModule> &groups, std::vector<GroupRecipe> &recipes, ops_kernel_descriptor **run) {
-  const Options &opts = options();
+  const Options &opts = planOptions();
   const bool device = run[0]->isdevice != 0;
   const GroupPipeline pipeline = groupPipeline(device, run[0]->block->dims, pipelineSettingsFor(opts, run[0]));
   for (size_t g = 0; g < groups.size(); ++g) {
