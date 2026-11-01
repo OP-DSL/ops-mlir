@@ -18,6 +18,12 @@
 //   - either of them writes at a non-zero offset.
 // A non-fusable edge still orders the loops; loops joined by no path may run in either order.
 //
+// A non-fusable edge is *recomputable* when its only cross-point conflicts are RAWs that j can satisfy by
+// evaluating i's kernel itself at the neighbouring points it reads (the producer is "inlined" at each offset, as
+// xDSL's stencil-inlining does): i is a recompute candidate (LoopInfo::recomputable), i writes the dat at zero
+// offset, j only reads it (at bounded offsets, stride 1). Whether that is legal inside a particular group also
+// depends on the other members (nobody may write i's inputs or the recomputed dat): the planner checks that.
+//
 //===----------------------------------------------------------------------===//
 
 #ifndef OPS_MLIR_ANALYSIS_CHAINDEPENDENCE_H
@@ -45,6 +51,9 @@ struct ArgInfo {
   bool writes = false;         ///< write, rw or inc
   bool readNonLocal = false;   ///< reads at a non-zero offset (or with a stride other than 1)
   bool writeNonLocal = false;  ///< writes at a non-zero offset (or with a stride other than 1)
+  bool readUnbounded = false;  ///< reads along a whole line (stride other than 1)
+  int readOffsets = 0;         ///< number of non-zero stencil points (reads)
+  llvm::SmallVector<llvm::SmallVector<int64_t, 3>, 4> readPoints; ///< the stencil points read (empty if not read)
   Range readBox, writeBox;     ///< footprints; empty when the operand does not read / write
 };
 
@@ -52,6 +61,8 @@ struct ArgInfo {
 struct DatAccess {
   bool reads = false, writes = false;
   bool readNonLocal = false, writeNonLocal = false;
+  bool readUnbounded = false;
+  int readOffsets = 0;
   Range readBox, writeBox;
 };
 using DatAccesses = std::map<int, DatAccess>;
@@ -63,6 +74,11 @@ struct LoopInfo {
   Range range;                 ///< [lo0, hi0, lo1, hi1, ...]
   unsigned axes = 0;           ///< bit d set when some dat of the loop is indexed along dimension d
   bool hasReduction = false;   ///< the loop produces reductions: never fused, a barrier for reordering
+  /// The kernel can be re-evaluated at another point to produce the value it stores there: materialised body, no
+  /// reductions, every store unconditional (top level) at offset zero of a write-only operand, no data-dependent reads,
+  /// and it does not read any dat it writes.
+  bool recomputable = false;
+  int64_t cost = 0;            ///< operations in the body (a measure of what recomputing it costs)
   llvm::SmallVector<ArgInfo, 6> args;
   ParLoopOp op;                ///< the loop this was extracted from (null for hand-made infos)
 
@@ -83,6 +99,8 @@ struct DepEdge {
   size_t from = 0, to = 0;
   unsigned kinds = 0;                 ///< bitmask of ConflictKind
   bool fusable = true;                ///< all conflicts are within a point
+  bool recomputable = false;          ///< not fusable, but every cross-point conflict is a RAW j can recompute
+  llvm::SmallVector<int, 2> recomputeDats; ///< the dats j would recompute (RAW across points)
   llvm::SmallVector<int, 2> dats;     ///< dats the conflicts are on, ascending
 };
 

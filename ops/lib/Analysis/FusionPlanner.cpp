@@ -14,6 +14,7 @@ std::string FusionPlan::digest() const {
       out += std::to_string(groups[g].loops[k]);
     }
     if (groups[g].guarded) out += 'g';
+    if (!groups[g].recompute.empty()) out += 'r';
   }
   return out;
 }
@@ -62,9 +63,10 @@ bool rangeJoin(const GroupState &g, const Range &loopRange, bool loopNonLocal, c
   boxOut = boundingBox(g.range, loopRange);
   guardedOut = true;
   if (volume(boxOut) > options.boxRatio * (g.memberVolume + volume(loopRange))) return false;
-  if (loopNonLocal && loopRange != boxOut) return false;
-  for (const Member &m : g.members)
-    if (m.nonLocal && m.range != boxOut) return false;
+  // A member smaller than the box runs only at its own points (ops.point_in), so it touches exactly what it touches
+  // unfused: members that reach across points may be guarded too (their cross-point reads are of dats no member writes,
+  // or recomputed).
+  (void)loopNonLocal;
   return true;
 }
 
@@ -171,7 +173,54 @@ struct DagGroup {
   GroupState state;
   std::vector<int> succ; // groups that must run after this one
   bool barrier = false;
+  // Recomputation: dats each member writes; dats no new member may write (the inputs of recomputed producers, and the
+  // recomputed dats, which only their producer writes); the neighbour points recomputed so far.
+  std::map<int, std::set<size_t>> writers;
+  std::set<int> frozen;
+  int64_t recomputeOffsets = 0;
+  std::vector<std::pair<size_t, size_t>> recompute;
+  // Budgets: the dats, the points read per dat, the operations.
+  std::map<int, std::set<std::vector<int64_t>>> points;
+  std::set<int> dats;
+  int64_t cost = 0;
 };
+
+using PointSets = std::map<int, std::set<std::vector<int64_t>>>;
+
+/// The points loop `j` reads, per dat; reads of a dat recomputed from a producer `p` (edges `recomputed`) become the producer's
+/// reads shifted by each offset. Returns the operations the recomputations add.
+int64_t addReadPoints(llvm::ArrayRef<LoopInfo> loops, const ChainDependence &dep, size_t j, const std::vector<size_t> &recomputed,
+                      PointSets &out) {
+  std::map<int, size_t> producerOf;
+  for (size_t ei : recomputed)
+    for (int dat : dep.edges[ei].recomputeDats) producerOf[dat] = dep.edges[ei].from;
+  int64_t extra = 0;
+  for (const ArgInfo &a : loops[j].args) {
+    if (!a.reads) continue;
+    auto p = producerOf.find(a.dat);
+    for (const auto &pt : a.readPoints) {
+      bool zero = llvm::all_of(pt, [](int64_t o) { return o == 0; });
+      if (p == producerOf.end() || zero) {
+        out[a.dat].insert(std::vector<int64_t>(pt.begin(), pt.end()));
+        continue;
+      }
+      extra += loops[p->second].cost;
+      for (const ArgInfo &in : loops[p->second].args)
+        for (const auto &s : in.readPoints) {
+          std::vector<int64_t> sum(pt.begin(), pt.end());
+          for (size_t d = 0; d < sum.size() && d < s.size(); ++d) sum[d] += s[d];
+          out[in.dat].insert(sum);
+        }
+    }
+  }
+  return extra;
+}
+
+size_t countPoints(const PointSets &p) {
+  size_t n = 0;
+  for (const auto &[dat, s] : p) n += s.size();
+  return n;
+}
 
 FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options) {
   const size_t n = loops.size();
@@ -208,6 +257,11 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
     g.state.range = loops[j].range;
     g.state.memberVolume = volume(loops[j].range);
     g.state.members = {{loops[j].range, loops[j].hasNonLocalAccess()}};
+    for (const ArgInfo &a : loops[j].args) {
+      g.dats.insert(a.dat);
+      for (const auto &pt : a.readPoints) g.points[a.dat].insert(std::vector<int64_t>(pt.begin(), pt.end()));
+    }
+    g.cost = loops[j].cost;
     groups.push_back(std::move(g));
     return static_cast<int>(groups.size()) - 1;
   };
@@ -230,6 +284,8 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
     int chosen = -1;
     Range chosenBox;
     bool chosenGuarded = false;
+    std::vector<size_t> chosenRecompute; // edges (indices into dep.edges) the chosen group recomputes
+    const DatAccesses loopAcc = loop.accesses();
     std::set<std::string> whyNot; // reasons for this loop, for diagnostics
     for (size_t g = firstJoinable; g < groups.size(); ++g) {
       const DagGroup &grp = groups[g];
@@ -243,11 +299,16 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
         continue;
       }
       bool ok = true;
+      std::vector<size_t> recomputeEdges;
       for (size_t ei : dep.predecessors[j]) {
         const DepEdge &e = dep.edges[ei];
         int h = groupOf[e.from];
         if (h == static_cast<int>(g)) {
           if (!e.fusable) {
+            if (options.recompute && e.recomputable && loops[e.from].cost <= options.recomputeMaxCost) {
+              recomputeEdges.push_back(ei);
+              continue;
+            }
             ok = false;
             whyNot.insert("dependence");
             break;
@@ -259,15 +320,57 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
         }
       }
       if (!ok) continue;
+      // Nobody may write what a recomputed producer reads, or the dats it produces, except the producer itself.
+      for (const auto &[dat, a] : loopAcc)
+        if (a.writes && grp.frozen.count(dat)) ok = false;
+      int64_t offsets = grp.recomputeOffsets;
+      for (size_t ei : recomputeEdges) {
+        const DepEdge &e = dep.edges[ei];
+        for (int dat : e.recomputeDats) {
+          auto w = grp.writers.find(dat);
+          if (w == grp.writers.end() || w->second != std::set<size_t>{e.from}) ok = false;
+          offsets += loopAcc.at(dat).readOffsets;
+        }
+        for (const ArgInfo &a : loops[e.from].args) {
+          if (!a.reads) continue;
+          if (grp.writers.count(a.dat)) ok = false;
+          auto la = loopAcc.find(a.dat);
+          if (la != loopAcc.end() && la->second.writes) ok = false;
+        }
+      }
+      if (offsets > options.recomputeMaxOffsets) ok = false;
+      if (!ok) {
+        whyNot.insert("recompute");
+        continue;
+      }
+      // Budgets.
+      if (options.maxGroupDats || options.maxGroupLoads || options.maxGroupCost) {
+        std::set<int> dats = grp.dats;
+        for (const ArgInfo &a : loop.args) dats.insert(a.dat);
+        PointSets pts = grp.points;
+        int64_t cost = grp.cost + loop.cost + addReadPoints(loops, dep, j, recomputeEdges, pts);
+        if ((options.maxGroupDats && static_cast<int64_t>(dats.size()) > options.maxGroupDats) ||
+            (options.maxGroupLoads && static_cast<int64_t>(countPoints(pts)) > options.maxGroupLoads) ||
+            (options.maxGroupCost && cost > options.maxGroupCost)) {
+          whyNot.insert("budget");
+          continue;
+        }
+      }
       Range box;
       bool guarded = false;
       if (!rangeJoin(grp.state, loop.range, nonLocal, options, box, guarded)) {
         whyNot.insert("range");
         continue;
       }
+      if (guarded && options.guardedNeedsSharing && loop.range != grp.state.range &&
+          llvm::none_of(loop.args, [&](const ArgInfo &a) { return grp.dats.count(a.dat) > 0; })) {
+        whyNot.insert("sharing");
+        continue;
+      }
       chosen = static_cast<int>(g);
       chosenBox = std::move(box);
       chosenGuarded = guarded;
+      chosenRecompute = std::move(recomputeEdges);
       if (options.placement == FusionOptions::Placement::Earliest) break; // otherwise keep scanning for the latest
     }
 
@@ -275,11 +378,25 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
       DagGroup &g = groups[chosen];
       g.loops.push_back(j);
       addMember(g.state, loop.range, nonLocal, chosenBox, chosenGuarded);
+      for (const ArgInfo &a : loop.args) g.dats.insert(a.dat);
+      g.cost += loop.cost + addReadPoints(loops, dep, j, chosenRecompute, g.points);
+      for (size_t ei : chosenRecompute) {
+        const DepEdge &e = dep.edges[ei];
+        g.recompute.push_back({e.from, j});
+        for (int dat : e.recomputeDats) {
+          g.frozen.insert(dat);
+          g.recomputeOffsets += loopAcc.at(dat).readOffsets;
+        }
+        for (const ArgInfo &a : loops[e.from].args)
+          if (a.reads) g.frozen.insert(a.dat);
+      }
     } else {
       chosen = newGroup(j);
       if (whyNot.empty()) ++blockedBy["first"];
       for (const std::string &r : whyNot) ++blockedBy[r];
     }
+    for (const auto &[dat, a] : loopAcc)
+      if (a.writes) groups[chosen].writers[dat].insert(j);
     groupOf[j] = chosen;
     for (size_t ei : dep.predecessors[j]) addEdge(groupOf[dep.edges[ei].from], chosen);
     if (lastBarrier >= 0) addEdge(lastBarrier, chosen);
@@ -302,6 +419,7 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
     out.loops = groups[g].loops;
     out.guarded = groups[g].state.guarded;
     out.range = groups[g].state.range;
+    out.recompute = groups[g].recompute;
     plan.groups.push_back(std::move(out));
     for (int s : groups[g].succ)
       if (--indegree[s] == 0) ready.insert({groups[s].loops.front(), s});

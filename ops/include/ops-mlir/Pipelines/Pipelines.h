@@ -34,6 +34,12 @@ struct PipelineSettings {
   bool fusionReorder = true;
   std::string fusionPlacement = "earliest";
   bool fusionGuarded = false;
+  double fusionBoxRatio = 1.0;
+  std::string deadWrites = "off"; ///< off, safe or unsafe
+  bool fusionRecompute = false;
+  int64_t recomputeMaxOffsets = 16;
+  int64_t recomputeMaxCost = 200;
+  int64_t fusionMaxDats = 0, fusionMaxLoads = 0, fusionMaxCost = 0; ///< group budgets (0: no limit)
   // lowering, both targets
   std::string specialize = "none"; ///< none, ranges or shapes
   bool soa = false;                ///< layout of multi-component dats (a property of the OPS instance)

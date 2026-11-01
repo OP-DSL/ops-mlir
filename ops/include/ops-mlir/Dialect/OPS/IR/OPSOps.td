@@ -129,6 +129,20 @@ def OPS_IndexOp : OPS_Op<"index", [Pure]> {
   let hasVerifier = 1;
 }
 
+def OPS_PointInOp : OPS_Op<"point_in", [Pure]> {
+  let summary = "whether the current point of the loop is inside a box (guarded fusion)";
+  let description = [{
+    `bounds` are `[lo0, hi0, lo1, hi1, ...]` (half-open, OPS axis order, one pair per dimension of the
+    enclosing loop) in the coordinates of the loop's range, i.e. the same values a loop's range operands
+    take. A fused loop that runs over the bounding box of its members guards each member whose own range
+    is smaller with `scf.if (ops.point_in <member range>)`.
+  }];
+  let arguments = (ins Variadic<Index>:$bounds);
+  let results = (outs I1:$result);
+  let assemblyFormat = "$bounds attr-dict";
+  let hasVerifier = 1;
+}
+
 def OPS_ConstRefOp : OPS_Op<"const_ref", [Pure]> {
   let summary = "value of a constant declared with ops_decl_const (kernel only)";
   let description = [{

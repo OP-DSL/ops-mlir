@@ -4,6 +4,7 @@
 #include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
+#include <set>
 
 using namespace mlir;
 
@@ -20,6 +21,8 @@ DatAccesses LoopInfo::accesses() const {
     if (a.reads) {
       d.reads = true;
       d.readNonLocal |= a.readNonLocal;
+      d.readUnbounded |= a.readUnbounded;
+      d.readOffsets = std::max(d.readOffsets, a.readOffsets);
       d.readBox = boundingBox(d.readBox, a.readBox);
     }
     if (a.writes) {
@@ -61,6 +64,35 @@ Reach writeReach(ParLoopOp loop, unsigned i) {
     }
   }
   return Reach::of(stencil);
+}
+
+/// LoopInfo::recomputable and LoopInfo::cost from the body.
+void classifyBody(ParLoopOp loop, LoopInfo &info) {
+  if (loop.isBodyEmpty()) return;
+  int64_t cost = 0;
+  bool ok = !info.hasReduction;
+  Block &body = loop.getBodyBlock();
+  loop.getBody().walk([&](Operation *op) {
+    if (isa<YieldOp>(op)) return;
+    ++cost;
+    if (isa<ReadDynOp, ReduceOp, PrintOp>(op)) ok = false;
+    if (auto w = dyn_cast<WriteOp>(op)) {
+      if (w->getBlock() != &body || llvm::any_of(w.getOffsets(), [](int64_t o) { return o != 0; })) ok = false;
+      auto arg = dyn_cast<BlockArgument>(w.getAcc());
+      if (!arg || arg.getArgNumber() >= loop.getNumDats() || loop.getAccess(arg.getArgNumber()) != AccessMode::Write) ok = false;
+    }
+  });
+  info.cost = cost;
+  if (!ok) return;
+  std::set<int> read, written;
+  for (const ArgInfo &a : info.args) {
+    if (a.reads) read.insert(a.dat);
+    if (a.writes) written.insert(a.dat);
+    if (a.writes && (a.writeNonLocal || a.access != AccessMode::Write)) ok = false;
+  }
+  for (int d : written)
+    if (read.count(d)) ok = false;
+  info.recomputable = ok && !written.empty();
 }
 
 } // namespace
@@ -115,6 +147,11 @@ llvm::FailureOr<std::vector<LoopInfo>> extractLoops(ChainOp chain) {
         Reach reach = Reach::of(stencil);
         arg.readNonLocal = !reach.pointLocal;
         arg.readBox = footprint(info.range, reach);
+        arg.readUnbounded = llvm::any_of(reach.unbounded, [](bool u) { return u; });
+        for (int64_t p = 0; p < stencil.getNumPoints(); ++p) {
+          arg.readOffsets += llvm::any_of(stencil.getPoint(p), [](int64_t o) { return o != 0; });
+          arg.readPoints.emplace_back(stencil.getPoint(p).begin(), stencil.getPoint(p).end());
+        }
       }
       if (arg.writes) {
         Reach reach = writeReach(loop, i);
@@ -123,6 +160,7 @@ llvm::FailureOr<std::vector<LoopInfo>> extractLoops(ChainOp chain) {
       }
       info.args.push_back(std::move(arg));
     }
+    classifyBody(loop, info);
     out.push_back(std::move(info));
   }
   return out;
@@ -155,19 +193,31 @@ ChainDependence ChainDependence::build(std::vector<LoopInfo> loops) {
         if ((kinds & RAW) && aj.readNonLocal) fusable = false; // j reads across points what i wrote
         if ((kinds & WAR) && ai.readNonLocal) fusable = false; // i read across points what j overwrites
         if (ai.writeNonLocal || aj.writeNonLocal) fusable = false;
+        // The only cross-point conflict is j reading what i stores, and j could evaluate i's kernel there itself.
+        bool recomputable = !fusable && kinds == RAW && dep.loops[i].recomputable && !ai.writeNonLocal && !aj.writes &&
+                            !aj.readUnbounded;
         auto [it, inserted] = edge.try_emplace(i);
         DepEdge &e = it->second;
         if (inserted) {
           e.from = i;
           e.to = j;
+          e.recomputable = true; // until a non-fusable dat says otherwise
         }
         e.kinds |= kinds;
         e.fusable = e.fusable && fusable;
+        if (!fusable) {
+          e.recomputable = e.recomputable && recomputable;
+          e.recomputeDats.push_back(dat);
+        }
         e.dats.push_back(dat); // dats ascend: acc[j] is ordered by dat
       }
       history[dat].push_back(j);
     }
     for (auto &[from, e] : edge) {
+      if (e.fusable) {
+        e.recomputable = false;
+        e.recomputeDats.clear();
+      }
       dep.predecessors[j].push_back(dep.edges.size());
       dep.edges.push_back(std::move(e));
     }
@@ -215,7 +265,7 @@ void ChainDependence::print(llvm::raw_ostream &os) const {
     if (e.kinds & WAW) os << " waw";
     os << " {";
     for (size_t k = 0; k < e.dats.size(); ++k) os << (k ? ", d" : "d") << e.dats[k];
-    os << "} " << (e.fusable ? "fusable" : "blocking") << '\n';
+    os << "} " << (e.fusable ? "fusable" : e.recomputable ? "recomputable" : "blocking") << '\n';
   }
 }
 

@@ -3,6 +3,7 @@
 #include "llvm/ADT/DenseMap.h"
 
 #include <map>
+#include <set>
 #include <tuple>
 #include <vector>
 
@@ -28,6 +29,7 @@ bool exclusiveAccessor(ParLoopOp loop, Value acc) {
 void forwardStoresInLoop(ParLoopOp loop) {
   std::map<Slot, Value> stored;
   SmallVector<Operation *> dead;
+  std::set<int64_t> forwarded; // operands of which some read was replaced
   for (Operation &op : loop.getBodyBlock().without_terminator()) {
     if (auto write = dyn_cast<WriteOp>(&op)) {
       if (exclusiveAccessor(loop, write.getAcc()))
@@ -41,6 +43,7 @@ void forwardStoresInLoop(ParLoopOp loop) {
       if (it != stored.end() && it->second.getType() == read.getType()) {
         read.getResult().replaceAllUsesWith(it->second);
         dead.push_back(read);
+        forwarded.insert(cast<BlockArgument>(read.getAcc()).getArgNumber());
       }
       continue;
     }
@@ -53,6 +56,11 @@ void forwardStoresInLoop(ParLoopOp loop) {
     }
   }
   for (Operation *op : dead) op->erase();
+  // Recorded for ops-eliminate-dead-writes (mode=unsafe treats a dat consumed this way as a temporary).
+  if (!forwarded.empty()) {
+    if (auto old = loop->getAttrOfType<DenseI64ArrayAttr>("ops.forwarded")) forwarded.insert(old.asArrayRef().begin(), old.asArrayRef().end());
+    loop->setAttr("ops.forwarded", DenseI64ArrayAttr::get(loop.getContext(), SmallVector<int64_t>(forwarded.begin(), forwarded.end())));
+  }
 }
 
 void narrowAccessModes(ParLoopOp loop) {

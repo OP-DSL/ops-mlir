@@ -63,10 +63,28 @@ llvm::Error buildPlan(mlir::OpPassManager &pm, const OptionMap &o) {
   if (fuse.placement != "earliest" && fuse.placement != "latest")
     return pipelineError("option 'placement' must be earliest or latest, got '" + fuse.placement + "'");
   fuse.guarded = o.getBool("guarded", false);
+  std::string ratio = o.getString("box-ratio", "1.0");
+  if (llvm::StringRef(ratio).getAsDouble(fuse.boxRatio) || fuse.boxRatio < 1.0)
+    return pipelineError("option 'box-ratio' must be a number >= 1, got '" + ratio + "'");
+  fuse.recompute = o.getBool("recompute", false);
+  fuse.recomputeMaxOffsets = o.getInt("recompute-max-offsets", 16);
+  fuse.recomputeMaxCost = o.getInt("recompute-max-cost", 200);
+  fuse.maxDats = o.getInt("max-dats", 0);
+  fuse.maxLoads = o.getInt("max-loads", 0);
+  fuse.maxCost = o.getInt("max-cost", 0);
+  EliminateDeadWritesOptions dead;
+  dead.mode = o.getString("dead-writes", "off");
+  if (dead.mode != "off" && dead.mode != "safe" && dead.mode != "unsafe")
+    return pipelineError("option 'dead-writes' must be off, safe or unsafe, got '" + dead.mode + "'");
   pm.addPass(createFusePointLocal(fuse));
   pm.addPass(createForwardStores());
   pm.addPass(mlir::createCanonicalizerPass());
   pm.addPass(mlir::createCSEPass());
+  if (dead.mode != "off") {
+    pm.addPass(createEliminateDeadWrites(dead));
+    pm.addPass(mlir::createCanonicalizerPass());
+    pm.addPass(mlir::createCSEPass());
+  }
   pm.addPass(createOutlineGroups());
   return llvm::Error::success();
 }
@@ -232,7 +250,15 @@ void registerOPSPipelines(PipelineRegistry &registry) {
                 {{"max-loops", "int", "most loops in a group"},
                  {"reorder", "bool", "let independent loops move past each other"},
                  {"placement", "string", "earliest or latest"},
-                 {"guarded", "bool", "fuse loops of different ranges (not implemented)"}},
+                 {"guarded", "bool", "fuse loops of different ranges over their bounding box"},
+                 {"box-ratio", "string", "guarded fusion: largest bounding box volume relative to the members' volumes (a number >= 1)"},
+                 {"dead-writes", "string", "off, safe or unsafe: remove stores no later loop of the chain reads"},
+                 {"recompute", "bool", "fuse across stencil reads by recomputing the producer (one process only)"},
+                 {"recompute-max-offsets", "int", "most neighbour points recomputed per group"},
+                 {"recompute-max-cost", "int", "largest producer (body operations) that is recomputed"},
+                 {"max-dats", "int", "group budget: distinct dats (0: no limit)"},
+                 {"max-loads", "int", "group budget: distinct points read (0: no limit)"},
+                 {"max-cost", "int", "group budget: body operations (0: no limit)"}},
                 buildPlan});
   registry.add({"ops-jit-cpu",
                 "lower a group to the LLVM dialect for the host CPU",
@@ -272,9 +298,19 @@ void registerOPSPipelinesWithMLIR() {
 }
 
 std::string planPipelineOptions(const PipelineSettings &s) {
-  if (!s.fusion) return "max-loops=1";
+  const std::string dead = " dead-writes=" + s.deadWrites;
+  if (!s.fusion) return "max-loops=1" + dead;
+  char ratio[32];
+  std::snprintf(ratio, sizeof ratio, "%g", s.fusionBoxRatio);
   return "max-loops=" + std::to_string(s.fusionMax) + " reorder=" + (s.fusionReorder ? "true" : "false") + " placement=" + s.fusionPlacement +
-         " guarded=" + (s.fusionGuarded ? "true" : "false");
+         " guarded=" + (s.fusionGuarded ? "true" : "false") + " box-ratio=" + ratio + dead +
+         (s.fusionRecompute ? " recompute=true recompute-max-offsets=" + std::to_string(s.recomputeMaxOffsets) +
+                                  " recompute-max-cost=" + std::to_string(s.recomputeMaxCost)
+                            : std::string()) +
+         (s.fusionMaxDats || s.fusionMaxLoads || s.fusionMaxCost
+              ? " max-dats=" + std::to_string(s.fusionMaxDats) + " max-loads=" + std::to_string(s.fusionMaxLoads) +
+                    " max-cost=" + std::to_string(s.fusionMaxCost)
+              : std::string());
 }
 
 std::array<int64_t, 3> gpuBlockFor(const std::string &option, int rank) {

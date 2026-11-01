@@ -28,11 +28,21 @@
 namespace ops_mlir::runtime {
 
 /// How to call one group of a planned chain.
+/// One bound of a group's range: a range argument of the chain, or (guarded fusion) the minimum (lower bounds) or maximum
+/// (upper bounds) of several.
+struct RangeBound {
+  std::vector<ChainArg> of;
+  bool max = false;
+  /// The value for the local ranges of the run.
+  int64_t value(const std::vector<std::vector<int>> &ranges) const;
+};
+
 struct GroupRecipe {
   int rank = 0;
   std::vector<int> datSlots;          ///< memref arguments: dats by slot of the run
-  std::vector<ChainArg> range;        ///< 2 * rank entries: lo0, hi0, lo1, hi1, ...
-  std::vector<ChainArg> scalars;      ///< scalar arguments (globals and constants)
+  std::vector<RangeBound> range;      ///< 2 * rank entries: lo0, hi0, lo1, hi1, ...
+  std::vector<ChainArg> scalars;      ///< scalar arguments (globals, constants; range bounds of guarded members, as index)
+  std::vector<int> deadDats;          ///< dat slots some member writes but whose writes ops-eliminate-dead-writes removed
   std::vector<int> reductionOf;       ///< per result of the group: index into Lifted::reductions, or -1
   std::vector<std::string> resultElem; ///< element type name per result
   std::vector<int> members;           ///< loops of the run the group executes, in order

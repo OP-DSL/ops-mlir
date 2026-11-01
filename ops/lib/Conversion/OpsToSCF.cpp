@@ -544,6 +544,21 @@ private:
     index.getResult().replaceAllUsesWith(arith::IndexCastOp::create(rb, l, rb.getI32Type(), v));
   }
 
+  /// lo_d <= iv_d < hi_d for every dimension (the bounds are in the coordinates of the loop's range, like the ivs).
+  void lowerPointIn(OpBuilder &rb, PointInOp in) {
+    Location l = in.getLoc();
+    Value all;
+    auto bounds = in.getBounds();
+    for (unsigned d = 0; 2 * d < bounds.size(); ++d) {
+      Value ge = arith::CmpIOp::create(rb, l, arith::CmpIPredicate::sge, iv(d), bounds[2 * d]);
+      Value lt = arith::CmpIOp::create(rb, l, arith::CmpIPredicate::slt, iv(d), bounds[2 * d + 1]);
+      Value both = arith::AndIOp::create(rb, l, ge, lt);
+      all = all ? arith::AndIOp::create(rb, l, all, both).getResult() : both;
+    }
+    if (!all) all = arith::ConstantIntOp::create(rb, l, 1, 1);
+    in.getResult().replaceAllUsesWith(all);
+  }
+
   void lowerPrint(OpBuilder &rb, PrintOp print) {
     Location l = print.getLoc();
     if (gpu) {
@@ -586,7 +601,7 @@ private:
   LogicalResult rewriteBody() {
     SmallVector<Operation *> toRewrite;
     walkRoot->walk([&](Operation *op) {
-      if (isa<ReadOp, ReadDynOp, WriteOp, IndexOp, ReduceOp, GblReadOp, ConstRefOp, PrintOp>(op)) toRewrite.push_back(op);
+      if (isa<ReadOp, ReadDynOp, WriteOp, IndexOp, PointInOp, ReduceOp, GblReadOp, ConstRefOp, PrintOp>(op)) toRewrite.push_back(op);
     });
     for (Operation *op : toRewrite) {
       OpBuilder rb(op);
@@ -595,6 +610,7 @@ private:
       else if (auto dyn = dyn_cast<ReadDynOp>(op)) status = lowerReadDyn(rb, dyn);
       else if (auto write = dyn_cast<WriteOp>(op)) status = lowerWrite(rb, write);
       else if (auto index = dyn_cast<IndexOp>(op)) lowerIndex(rb, index);
+      else if (auto in = dyn_cast<PointInOp>(op)) lowerPointIn(rb, in);
       else if (auto print = dyn_cast<PrintOp>(op)) lowerPrint(rb, print);
       else if (auto reduce = dyn_cast<ReduceOp>(op)) status = lowerReduce(rb, reduce);
       else

@@ -159,6 +159,14 @@ LogicalResult IndexOp::verify() {
   return success();
 }
 
+LogicalResult PointInOp::verify() {
+  if (getBounds().size() % 2 != 0) return emitOpError("needs a lower and an upper bound per dimension");
+  if (auto loop = (*this)->getParentOfType<ParLoopOp>())
+    if (getBounds().size() != 2 * static_cast<size_t>(loop.getRank()))
+      return emitOpError("has ") << getBounds().size() << " bounds, the enclosing loop has rank " << loop.getRank();
+  return success();
+}
+
 LogicalResult ConstRefOp::verify() {
   if (asSigned(getOffset()) < 0) return emitOpError("offset must not be negative");
   if (getIndex() && asSigned(getArrayStride()) <= 0)

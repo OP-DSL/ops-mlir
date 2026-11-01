@@ -45,12 +45,32 @@ struct FusionOptions {
   /// A guarded group is only formed if volume(bounding box) <= boxRatio * sum(member volumes), so a thin
   /// boundary loop does not drag a full-grid launch along.
   double boxRatio = 1.0;
+  /// DAG planner: also fuse across recomputable edges (ChainDependence): the consumer re-evaluates the producer's
+  /// kernel at the neighbouring points it reads. Only right on one process (the halos of the recomputed dat would be
+  /// exchanged before the producer runs).
+  bool recompute = false;
+  /// Most recomputed neighbour points per group (sum over the recomputing reads), a bound on the extra work.
+  int64_t recomputeMaxOffsets = 16;
+  /// Largest producer (body operations) that is recomputed.
+  int64_t recomputeMaxCost = 200;
+  /// Budgets of a group (0: no limit), the first version of a cost model: distinct dats; distinct points read (dat and
+  /// offset, the recomputed producers' reads included), a proxy for the registers a GPU kernel needs; operations of the
+  /// bodies (recomputations counted once per offset).
+  int64_t maxGroupDats = 0;
+  int64_t maxGroupLoads = 0;
+  int64_t maxGroupCost = 0;
+  /// A loop only joins a group of a different range (guarded) if it shares a dat with it: otherwise the bounding-box launch
+  /// saves a launch and nothing else.
+  bool guardedNeedsSharing = true;
 };
 
 struct FusedGroup {
   std::vector<size_t> loops; ///< indices into the chain's loops, ascending (also a valid order to run them in)
   bool guarded = false;      ///< members have differing ranges
   Range range;               ///< bounding box [lo0, hi0, lo1, hi1, ...]
+  /// (producer, consumer) loop pairs: the consumer recomputes what the producer stores at the points it reads
+  /// across (ChainDependence::DepEdge::recomputeDats).
+  std::vector<std::pair<size_t, size_t>> recompute;
 };
 
 struct FusionPlan {
@@ -59,14 +79,17 @@ struct FusionPlan {
   /// DAG planner diagnostics: for every loop that had to start a new kernel, why each candidate kernel was
   /// rejected (a loop can count under several reasons). Keys: "first" (nothing to join), "dependence" (a
   /// blocking edge to a member), "order" (joining would put it before a kernel it depends on), "range"
-  /// (bounding-box / guard rule), "size" (group size cap), "block" (different block, rank or axes).
+  /// (bounding-box / guard rule), "size" (group size cap), "block" (different block, rank or axes), "recompute" (a
+  /// recomputable edge that the group's other members or the recomputation budget rule out), "budget" (the group budgets
+  /// of FusionOptions), "sharing" (a guarded join with no dat in common).
   std::map<std::string, size_t> blockedBy;
 
   /// Number of loops that execute in a different position relative to the others than program order (0 for
   /// the consecutive planner).
   size_t numReordered() const;
 
-  /// Compact text form ("0,1,2|3|4,5g"; g marks a guarded group), part of the compiled-module cache key.
+  /// Compact text form ("0,1,2|3|4,5g"; g marks a guarded group, r one with recomputation), part of the compiled-module
+  /// cache key.
   std::string digest() const;
 };
 

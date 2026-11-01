@@ -65,6 +65,8 @@ public:
   void execute(OPS_instance *instance, ops_kernel_descriptor **descs, int n);
 
   void printStats() const;
+  /// OPS_JIT_CHECKSUM: the checksums of the dats as the last flush that wrote each of them left them.
+  void printChecksums() const;
   Stats &stats() { return stats_; }
   const CompileStats &compileStats() const { return compiler_->stats(); }
 
@@ -93,6 +95,8 @@ private:
   std::unordered_map<std::string, std::shared_ptr<Plan>> plans_;
   std::set<std::string> dumpedGroups_;
   Stats stats_;
+  std::map<std::string, std::pair<double, double>> checksums_; ///< OPS_JIT_CHECKSUM: dat name -> (sum, sum of |x|)
+  void recordChecksums(ops_kernel_descriptor **descs, int n);
   int deviceState_ = -1; ///< -1 unknown, 0 no device, 1 ready
   void *scratch_ = nullptr;
   size_t scratchBytes_ = 0;

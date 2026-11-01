@@ -20,11 +20,20 @@ struct Options {
   int fusionMax = 8;             ///< OPS_JIT_FUSION_MAX
   bool fusionReorder = true;     ///< OPS_JIT_FUSION_REORDER
   std::string fusionPlacement = "earliest"; ///< OPS_JIT_FUSION_PLACEMENT
-  bool fusionGuarded = false;    ///< OPS_JIT_FUSION_GUARDED
+  bool fusionGuarded = false;    ///< OPS_JIT_FUSION_GUARDED: fuse loops of different ranges over their bounding box
+  double fusionBoxRatio = 1.0;   ///< OPS_JIT_FUSION_BOX_RATIO: largest box volume / sum of the members' volumes
+  std::string deadWrites = "off"; ///< OPS_JIT_DEAD_WRITES: off | safe | unsafe (ops-eliminate-dead-writes)
+  bool fusionRecompute = false;  ///< OPS_JIT_FUSION_RECOMPUTE: fuse across stencil reads by recomputing the producer (one process)
+  int recomputeMaxOffsets = 16;  ///< OPS_JIT_RECOMPUTE_MAX_OFFSETS
+  int recomputeMaxCost = 200;    ///< OPS_JIT_RECOMPUTE_MAX_COST
+  int fusionMaxDats = 0;         ///< OPS_JIT_FUSION_MAX_DATS: group budget (0: no limit)
+  int fusionMaxLoads = 0;        ///< OPS_JIT_FUSION_MAX_LOADS: distinct points read per group (0: no limit)
+  int fusionMaxCost = 0;         ///< OPS_JIT_FUSION_MAX_COST: body operations per group (0: no limit)
   std::string specialize = "none"; ///< OPS_JIT_SPECIALIZE: none | ranges | shapes
   bool cache = true;             ///< OPS_JIT_CACHE
   std::string cacheDir;          ///< OPS_JIT_CACHE_DIR (empty: the default location)
   bool verify = false;           ///< OPS_JIT_VERIFY
+  bool checksum = false;         ///< OPS_JIT_CHECKSUM: print a checksum of every dat a flush wrote, at exit (end-to-end checks)
   bool explain = false;          ///< OPS_JIT_EXPLAIN: print why a loop is not claimed
   bool plan = false;             ///< OPS_JIT_PLAN: print the groups
   bool trace = false;            ///< OPS_JIT_TRACE: print every group before it runs (to find the one that crashes)

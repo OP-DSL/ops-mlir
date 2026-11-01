@@ -62,6 +62,18 @@ def FusePointLocal : Pass<"ops-fuse-point-local", "::mlir::ModuleOp"> {
     nothing moves across them. The kernels of all loops must be materialised (`ops-materialize-kernels`).
     `ops.range_values` is rewritten for the new loops; the fused loops carry `ops.fused_loops`, the `loop_id`s
     of their members.
+
+    With `guarded`, loops of different ranges may share a kernel (the planner's bounding-box rule, `box-ratio`): the
+    fused loop's range operands are the minimum/maximum of the members' (`arith.minsi`/`arith.maxsi` in the
+    chain), and each member whose range is smaller than the box runs inside `scf.if (ops.point_in <its range>)`,
+    its range operands becoming index scalars of the fused loop.
+
+    With `recompute`, a consumer that reads what an earlier member stores at non-zero offsets joins the group
+    when the planner allows it (nobody else in the group writes the producer's inputs or that dat): each such
+    read becomes the backward slice of the stored value, cloned with its reads and global indices shifted by the
+    offset (under `ops.point_in` of the shifted producer range, with the memory value otherwise, when the producer's
+    range does not contain every point read). The stencils of the fused operands grow accordingly; the recomputed
+    operands are recorded in `ops.forwarded`.
   }];
   let options = [
     Option<"maxLoops", "max-loops", "int64_t", /*default=*/"8", "upper bound on the loops of a group">,
@@ -69,11 +81,21 @@ def FusePointLocal : Pass<"ops-fuse-point-local", "::mlir::ModuleOp"> {
     Option<"placement", "placement", "std::string", /*default=*/"\"earliest\"",
            "which legal group a loop joins: earliest or latest">,
     Option<"guarded", "guarded", "bool", /*default=*/"false",
-           "fuse loops of different ranges over their bounding box (not implemented yet)">,
+           "fuse loops of different ranges over their bounding box (members smaller than the box run under ops.point_in)">,
     Option<"boxRatio", "box-ratio", "double", /*default=*/"1.0",
-           "largest bounding box volume relative to the members' volumes (guarded fusion)">
+           "largest bounding box volume relative to the members' volumes (guarded fusion)">,
+    Option<"recompute", "recompute", "bool", /*default=*/"false",
+           "fuse across stencil reads of a producer's stores by re-evaluating the producer at the points read (one process only)">,
+    Option<"recomputeMaxOffsets", "recompute-max-offsets", "int64_t", /*default=*/"16",
+           "most neighbour points recomputed per group">,
+    Option<"recomputeMaxCost", "recompute-max-cost", "int64_t", /*default=*/"200",
+           "largest producer (body operations) that is recomputed">,
+    Option<"maxDats", "max-dats", "int64_t", /*default=*/"0", "most distinct dats per group (0: no limit)">,
+    Option<"maxLoads", "max-loads", "int64_t", /*default=*/"0",
+           "most distinct points (dat, offset) read per group, recomputations included (0: no limit)">,
+    Option<"maxCost", "max-cost", "int64_t", /*default=*/"0", "most body operations per group (0: no limit)">
   ];
-  let dependentDialects = ["::ops_mlir::ops::OPSDialect"];
+  let dependentDialects = ["::ops_mlir::ops::OPSDialect", "::mlir::arith::ArithDialect", "::mlir::scf::SCFDialect"];
 }
 
 def ForwardStores : Pass<"ops-forward-stores", "::mlir::ModuleOp"> {
@@ -84,6 +106,28 @@ def ForwardStores : Pass<"ops-forward-stores", "::mlir::ModuleOp"> {
     the loop: an operand that is no longer read becomes `write` (it need not be loaded), one that is never written
     `read`.
   }];
+  let dependentDialects = ["::ops_mlir::ops::OPSDialect"];
+}
+
+def EliminateDeadWrites : Pass<"ops-eliminate-dead-writes", "::mlir::ModuleOp"> {
+  let summary = "remove the stores of dats that no later loop of the chain reads (temporaries of fused loops)";
+  let description = [{
+    Runs on a planned chain (loops in execution order, after `ops-fuse-point-local` and `ops-forward-stores`). The
+    stores of a loop to a dat are removed when no read of the dat follows the first store inside the loop and
+    the next later loop that touches the stored points either overwrites all of them (write-only operand, a
+    top-level `ops.write` at offset zero for every component, a range covering the stores) or, with
+    `mode=unsafe`, when no later loop of the chain touches them and the loop consumed the dat itself (store
+    forwarding replaced a read of it, `ops.forwarded`): the chain ends at a flush, and the host or a later chain
+    may still read the dat, so this is only right for true temporaries. The operand becomes
+    read-only and the loop records the operand indices in `ops.dead_dats` (the executor's verify mode does not
+    compare those dats).
+  }];
+  let options = [
+    Option<"mode", "mode", "std::string", /*default=*/"\"safe\"", "off, safe (overwritten later in the chain) or unsafe">
+  ];
+  let statistics = [
+    Statistic<"numDeadDats", "dead-dats", "dats of loops whose stores were removed">
+  ];
   let dependentDialects = ["::ops_mlir::ops::OPSDialect"];
 }
 

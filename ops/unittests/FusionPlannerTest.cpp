@@ -9,6 +9,7 @@
 
 #include <map>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -70,6 +71,7 @@ FusionOptions guarded(double ratio = 1.0) {
   FusionOptions o;
   o.allowGuarded = true;
   o.boxRatio = ratio;
+  o.guardedNeedsSharing = false; // the tests below are about legality; GuardedJoinNeedsASharedDat is about the rule
   return o;
 }
 FusionOptions consecutive() {
@@ -185,16 +187,65 @@ OPDSL_TEST(FusionPlanner, GuardedStillRespectsRaw) {
   OPDSL_EXPECT_EQ(plan(q, guarded()), "0|1");
 }
 
-OPDSL_TEST(FusionPlanner, StencilMemberCannotShrinkInsideABox) {
-  // 5-point consumer over the interior + a full-grid writer: the writer grows the box past the consumer.
+OPDSL_TEST(FusionPlanner, StencilMemberMayBeGuarded) {
+  // A guarded member runs only at its own points, so a stencil reader smaller than the box touches what it touches
+  // unfused: a 5-point consumer over the interior and a full-grid writer of another dat share a guarded kernel.
   std::vector<LoopSpec> q = {loop({rd(1, true), wr(2)}, kInner), loop({wr(3)}, kFull)};
-  OPDSL_EXPECT_EQ(plan(q, guarded(4.0)), "0|1");
-  // ...but a stencil member that IS the box is fine.
+  OPDSL_EXPECT_EQ(plan(q, guarded(4.0)), "0,1g");
   std::vector<LoopSpec> q2 = {loop({wr(3)}, kInner), loop({rd(1, true), wr(2)}, kFull)};
   OPDSL_EXPECT_EQ(plan(q2, guarded(4.0)), "0,1g");
-  // A later, bigger loop must not retroactively strand an earlier stencil member.
   std::vector<LoopSpec> q3 = {loop({rd(1, true), wr(2)}, kInner), loop({wr(3)}, kInner), loop({wr(4)}, kFull)};
-  OPDSL_EXPECT_EQ(plan(q3, guarded(4.0)), "0,1|2");
+  OPDSL_EXPECT_EQ(plan(q3, guarded(4.0)), "0,1,2g");
+}
+
+OPDSL_TEST(FusionPlanner, RecomputeAcrossAStencilRead) {
+  // t = f(a) over the grid with its halo; b = 5-point(t) over the interior: blocking without recomputation, one guarded
+  // group recomputing t with it.
+  auto materialised = [](LoopSpec l) {
+    l.materialize = true;
+    return l;
+  };
+  std::vector<LoopSpec> q = {materialised(loop({rd(0), wr(1)}, kFull)), materialised(loop({rd(1, true), wr(2)}, kInner))};
+  FusionOptions o = guarded(4.0);
+  OPDSL_EXPECT_EQ(plan(q, o), "0|1");
+  o.recompute = true;
+  OPDSL_EXPECT_EQ(plan(q, o), "0,1gr");
+  FusionPlan p = planOf(q, o);
+  OPDSL_EXPECT(p.groups.size() == 1 && p.groups[0].recompute.size() == 1 && p.groups[0].recompute[0] == std::make_pair(size_t(0), size_t(1)));
+  // Not when a member writes what the producer reads (the recomputation would see the new value).
+  std::vector<LoopSpec> q2 = {materialised(loop({rd(0), wr(1)}, kFull)), materialised(loop({rd(1, true), wr(2)}, kInner)),
+                              materialised(loop({wr(0)}, kFull))};
+  OPDSL_EXPECT_EQ(plan(q2, o), "0,1gr|2");
+  // Not when the producer reads what it writes (rw): it is not a recompute candidate.
+  std::vector<LoopSpec> q3 = {materialised(loop({rw(1)}, kFull)), materialised(loop({rd(1, true), wr(2)}, kInner))};
+  OPDSL_EXPECT_EQ(plan(q3, o), "0|1");
+  // Not when the recomputation budget is exhausted.
+  o.recomputeMaxOffsets = 2;
+  OPDSL_EXPECT_EQ(plan(q, o), "0|1");
+}
+
+OPDSL_TEST(FusionPlanner, GuardedJoinNeedsASharedDat) {
+  // Different ranges, no dat in common: nothing but a launch to save, so no guarded group by default.
+  std::vector<LoopSpec> q = {loop({rd(0), wr(1)}, kInner), loop({rd(2), wr(3)}, kFull)};
+  FusionOptions o = guarded(4.0);
+  o.guardedNeedsSharing = true;
+  OPDSL_EXPECT_EQ(plan(q, o), "0|1");
+  OPDSL_EXPECT_EQ(planOf(q, o).blockedBy["sharing"], size_t(1));
+  // Sharing an input is enough.
+  std::vector<LoopSpec> q2 = {loop({rd(0), wr(1)}, kInner), loop({rd(0), wr(3)}, kFull)};
+  OPDSL_EXPECT_EQ(plan(q2, o), "0,1g");
+}
+
+OPDSL_TEST(FusionPlanner, GroupBudgets) {
+  std::vector<LoopSpec> q = {loop({rd(0, true), wr(1)}), loop({rd(1), rd(2, true), wr(3)}), loop({rd(3), wr(4)})};
+  FusionOptions o;
+  OPDSL_EXPECT_EQ(plan(q, o), "0,1,2");
+  o.maxGroupDats = 4; // 0,1,2,3 in the first two loops; the third adds 4
+  OPDSL_EXPECT_EQ(plan(q, o), "0,1|2");
+  o.maxGroupDats = 0;
+  o.maxGroupLoads = 11; // 5 + 1 + 5 points after two loops, the third adds one more
+  OPDSL_EXPECT_EQ(plan(q, o), "0,1|2");
+  OPDSL_EXPECT_EQ(planOf(q, o).blockedBy["budget"], size_t(1));
 }
 
 OPDSL_TEST(FusionPlanner, GroupSizeCap) {
@@ -453,11 +504,36 @@ constexpr int kGrid = 14, kBase = 2; // dat cell index = x + kBase
 constexpr int64_t kMod = 1000003;
 using Grid = std::vector<std::vector<int64_t>>;
 
-void execAt(const Prog &pr, size_t li, int x, Grid &g) {
+/// The value loop `li` computes at `x` from what it reads.
+int64_t valueAt(const Prog &pr, size_t li, int x, const Grid &g);
+
+/// What a read of `dat` at `y` sees: with recomputation (a producer of the group stores `dat`, the reader reads across
+/// points), the producer's value at y if y is in its range, else memory; otherwise memory.
+int64_t readAt(const Prog &pr, int dat, int y, int64_t o, const Grid &g, const std::map<int, size_t> *recompute) {
+  if (recompute && o != 0) {
+    auto it = recompute->find(dat);
+    if (it != recompute->end()) {
+      size_t p = it->second;
+      if (y >= pr.ranges[p].first && y < pr.ranges[p].second) return (valueAt(pr, p, y, g) + 17 * dat + 5) % kMod;
+    }
+  }
+  return g[dat][y + kBase];
+}
+
+int64_t valueAt(const Prog &pr, size_t li, int x, const Grid &g) {
   int64_t v = 7 * (li + 1);
   for (const OArg &a : pr.loops[li]) {
     if (a.acc == AccessMode::Write) continue;
     for (int64_t o : kReadSets[a.rs]) v = (v * 31 + g[a.dat][x + o + kBase]) % kMod;
+  }
+  return v;
+}
+
+void execAt(const Prog &pr, size_t li, int x, Grid &g, const std::map<int, size_t> *recompute = nullptr) {
+  int64_t v = 7 * (li + 1);
+  for (const OArg &a : pr.loops[li]) {
+    if (a.acc == AccessMode::Write) continue;
+    for (int64_t o : kReadSets[a.rs]) v = (v * 31 + readAt(pr, a.dat, x + static_cast<int>(o), o, g, recompute)) % kMod;
   }
   for (const OArg &a : pr.loops[li]) {
     if (a.acc == AccessMode::Read) continue;
@@ -504,18 +580,35 @@ std::vector<LoopSpec> toSpecs(const Prog &pr, bool materialize) {
 }
 
 struct OracleStats {
-  int bad = 0, reordered = 0, fusedLoops = 0, total = 0;
+  int bad = 0, reordered = 0, fusedLoops = 0, total = 0, recomputed = 0;
   std::string firstBad;
 };
 
-OracleStats runOracle(bool extended, int trials, unsigned seed) {
+/// `producers`: every loop reads one or two dats (any stencil) and writes another one at offset zero, write-only: the
+/// shape of the chains recomputation applies to (point-wise producers, stencil consumers).
+OracleStats runOracle(bool extended, int trials, unsigned seed, bool producers = false) {
   std::mt19937 rng(seed);
   auto rnd = [&](int lo, int hi) { return std::uniform_int_distribution<int>(lo, hi)(rng); };
   OracleStats st;
   for (int trial = 0; trial < trials; ++trial) {
     Prog pr;
     int nloops = rnd(2, 12);
-    for (int i = 0; i < nloops; ++i) {
+    for (int i = 0; i < nloops && producers; ++i) {
+      std::vector<OArg> args;
+      int out = rnd(0, 3);
+      int nreads = rnd(1, 2);
+      std::set<int> used{out};
+      for (int r = 0; r < nreads; ++r) {
+        int dat = rnd(0, 3);
+        if (!used.insert(dat).second) continue;
+        args.push_back({dat, AccessMode::Read, rnd(0, 3), 0});
+      }
+      args.push_back({out, AccessMode::Write, 0, 0});
+      pr.loops.push_back(args);
+      int lo = rnd(0, kGrid - 2), hi = rnd(lo + 1, kGrid);
+      pr.ranges.push_back({lo, hi});
+    }
+    for (int i = 0; i < nloops && !producers; ++i) {
       std::vector<OArg> args;
       int nargs = rnd(1, 3);
       std::map<int, bool> used;
@@ -559,13 +652,20 @@ OracleStats runOracle(bool extended, int trials, unsigned seed) {
       BuiltChain built = buildChain(toSpecs(pr, materialize), 1);
       auto loops = extractLoops(built.chain);
       if (failed(loops)) { st.bad++; if (st.firstBad.empty()) st.firstBad = "extraction failed"; continue; }
-      for (int variant = 0; variant < 6; ++variant) {
+      for (int variant = 0; variant < 8; ++variant) {
         FusionOptions o;
+        o.recompute = variant >= 6;
         o.reorder = variant % 2 == 0;
         o.allowGuarded = variant % 3 != 0;
         o.boxRatio = variant < 3 ? 1.0 : 50.0;
         o.maxGroupSize = variant == 5 ? 3 : 8;
         o.placement = variant == 4 ? FusionOptions::Placement::Latest : FusionOptions::Placement::Earliest;
+        if (o.recompute) {
+          o.allowGuarded = true;
+          o.boxRatio = 50.0;
+          o.reorder = true;
+          o.placement = variant == 7 ? FusionOptions::Placement::Latest : FusionOptions::Placement::Earliest;
+        }
         FusionPlan plan = planFusion(*loops, o);
 
         // Every loop exactly once, ascending within a group.
@@ -581,9 +681,18 @@ OracleStats runOracle(bool extended, int trials, unsigned seed) {
         Grid got = freshGrid();
         for (const FusedGroup &g : plan.groups) {
           int lo = g.range[0], hi = g.range[1];
+          // Per consumer: dat -> the member that produces it, for the recomputed reads.
+          std::map<size_t, std::map<int, size_t>> recomputeOf;
+          for (auto [p, c] : g.recompute)
+            for (const OArg &a : pr.loops[p])
+              if (a.acc != AccessMode::Read) recomputeOf[c][a.dat] = p;
+          st.recomputed += static_cast<int>(g.recompute.size());
           for (int x = lo; x < hi; ++x)
             for (size_t li : g.loops)
-              if (x >= pr.ranges[li].first && x < pr.ranges[li].second) execAt(pr, li, x, got);
+              if (x >= pr.ranges[li].first && x < pr.ranges[li].second) {
+                auto rc = recomputeOf.find(li);
+                execAt(pr, li, x, got, rc == recomputeOf.end() ? nullptr : &rc->second);
+              }
           for (size_t li : g.loops) wellFormed &= pr.ranges[li].first >= lo && pr.ranges[li].second <= hi;
           if (g.loops.size() > 1) st.fusedLoops += static_cast<int>(g.loops.size());
         }
@@ -609,6 +718,15 @@ OPDSL_TEST(FusionPlanner, RandomisedOracleZeroOffsetWrites) {
   if (st.bad) std::fprintf(stderr, "first mismatch: %s\n", st.firstBad.c_str());
   OPDSL_EXPECT(st.reordered > 100);
   OPDSL_EXPECT(st.fusedLoops > 1000);
+  std::fprintf(stderr, "oracle (zero-offset writes): %d plans, %d recomputing producer/consumer pairs\n", st.total, st.recomputed);
+}
+
+OPDSL_TEST(FusionPlanner, RandomisedOracleRecompute) {
+  OracleStats st = runOracle(/*extended=*/false, 3000, 4242, /*producers=*/true);
+  OPDSL_EXPECT_EQ(st.bad, 0);
+  if (st.bad) std::fprintf(stderr, "first mismatch: %s\n", st.firstBad.c_str());
+  std::fprintf(stderr, "oracle (producers): %d plans, %d recomputing producer/consumer pairs\n", st.total, st.recomputed);
+  OPDSL_EXPECT(st.recomputed > 500);
 }
 
 OPDSL_TEST(FusionPlanner, RandomisedOracleNonZeroOffsetWrites) {
@@ -617,4 +735,5 @@ OPDSL_TEST(FusionPlanner, RandomisedOracleNonZeroOffsetWrites) {
   if (st.bad) std::fprintf(stderr, "first mismatch: %s\n", st.firstBad.c_str());
   OPDSL_EXPECT(st.reordered > 100);
   OPDSL_EXPECT(st.fusedLoops > 500);
+  std::fprintf(stderr, "oracle (extended): %d plans, %d recomputing producer/consumer pairs\n", st.total, st.recomputed);
 }

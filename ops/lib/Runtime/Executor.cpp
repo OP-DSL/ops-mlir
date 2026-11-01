@@ -98,6 +98,8 @@ OwningOpRef<ModuleOp> canonicalGroup(ModuleOp m, bool keepRanges) {
       loop->setAttr("loop_id", b.getI64IntegerAttr(-1));
       loop->setAttr("block", b.getI64IntegerAttr(0));
       loop->removeAttr("ops.fused_loops");
+      loop->removeAttr("ops.dead_dats");
+      loop->removeAttr("ops.forwarded");
     });
   }
   return copy;
@@ -275,7 +277,10 @@ void combineReductions(const Plan &plan, const Plan::Group &g, ops_kernel_descri
 
 /// OPS_JIT_VERIFY: the group has just run. Read its results, go back to the state before it, run the stock OPS code for each member in
 /// order and compare. True when they differ.
-bool verifyGroup(OPS_instance *instance, Snapshot &snap, const Plan::Group &g, ops_kernel_descriptor **run) {
+bool verifyGroup(OPS_instance *instance, Snapshot &snap, const Plan::Group &g, ops_kernel_descriptor **run, const std::vector<ops_dat> &slots) {
+  // Dats whose writes the plan removed as dead hold whatever they held before: not compared.
+  std::set<ops_dat> dead;
+  for (int slot : g.recipe.deadDats) dead.insert(slots[slot]);
   // Back to the state before the group, then the stock code for each member in order.
   for (size_t i = 0; i < snap.dats.size(); ++i) writeDat(snap.dats[i], snap.before[i], g.device);
   for (size_t i = 0; i < snap.slots.size(); ++i) std::memcpy(snap.slots[i].first, snap.slotBefore[i].data(), snap.slotBefore[i].size());
@@ -284,6 +289,7 @@ bool verifyGroup(OPS_instance *instance, Snapshot &snap, const Plan::Group &g, o
   for (int k : g.recipe.members) names += std::string(names.empty() ? "" : ", ") + run[k]->name;
   bool bad = false;
   for (size_t i = 0; i < snap.dats.size(); ++i) {
+    if (dead.count(snap.dats[i])) continue;
     size_t differing = 0;
     std::vector<char> aot = readDat(snap.dats[i], g.device);
     double rel = relativeDifference(snap.dats[i]->type, snap.jit[i].data(), aot.data(), snap.jit[i].size(), differing);
@@ -339,6 +345,16 @@ PipelineSettings pipelineSettingsFor(const Options &o, ops_kernel_descriptor *fi
   s.fusionReorder = o.fusionReorder;
   s.fusionPlacement = o.fusionPlacement;
   s.fusionGuarded = o.fusionGuarded;
+  s.fusionBoxRatio = o.fusionBoxRatio;
+  s.deadWrites = o.deadWrites;
+  // Recomputing a producer at the neighbouring points is only right where those points are this process's: with MPI the
+  // halos of the recomputed dat would be exchanged before the producer ran.
+  s.fusionRecompute = o.fusionRecompute && ops_num_procs() == 1;
+  s.recomputeMaxOffsets = o.recomputeMaxOffsets;
+  s.recomputeMaxCost = o.recomputeMaxCost;
+  s.fusionMaxDats = o.fusionMaxDats;
+  s.fusionMaxLoads = o.fusionMaxLoads;
+  s.fusionMaxCost = o.fusionMaxCost;
   s.specialize = o.specialize;
   s.soa = ops_lazy_soa(first->block->instance) != 0;
   s.fma = o.fma;
@@ -445,6 +461,39 @@ void Executor::execute(OPS_instance *instance, ops_kernel_descriptor **descs, in
     if (!runJit(instance, descs + i, j - i, runArtifacts)) ops_lazy_execute_default(instance, descs + i, j - i);
     i = j;
   }
+  if (opts.checksum) recordChecksums(descs, n);
+}
+
+namespace {
+template <typename T> void accumulate(const char *p, size_t n, double &sum, double &asum) {
+  for (size_t k = 0; k < n; ++k) {
+    T v;
+    std::memcpy(&v, p + k * sizeof(T), sizeof(T));
+    sum += static_cast<double>(v);
+    asum += std::fabs(static_cast<double>(v));
+  }
+}
+} // namespace
+
+void Executor::recordChecksums(ops_kernel_descriptor **descs, int n) {
+  std::set<ops_dat> done;
+  for (int k = 0; k < n; ++k)
+    for (int a = 0; a < descs[k]->nargs; ++a) {
+      const ops_arg &arg = descs[k]->args[a];
+      if (arg.argtype != OPS_ARG_DAT || arg.acc == OPS_READ || !arg.dat || !done.insert(arg.dat).second) continue;
+      std::vector<char> bytes = readDat(arg.dat, descs[k]->isdevice);
+      std::string t = arg.dat->type ? arg.dat->type : "";
+      double sum = 0, asum = 0;
+      if (t == "double") accumulate<double>(bytes.data(), bytes.size() / 8, sum, asum);
+      else if (t == "float") accumulate<float>(bytes.data(), bytes.size() / 4, sum, asum);
+      else if (t == "half") accumulate<_Float16>(bytes.data(), bytes.size() / 2, sum, asum);
+      else accumulate<int32_t>(bytes.data(), bytes.size() / 4, sum, asum);
+      checksums_[arg.dat->name ? arg.dat->name : "?"] = {sum, asum};
+    }
+}
+
+void Executor::printChecksums() const {
+  for (const auto &[name, c] : checksums_) std::fprintf(stderr, "ops_jit checksum %s %.17g %.17g\n", name.c_str(), c.first, c.second);
 }
 
 std::string Executor::structuralKey(ops_kernel_descriptor **run, int n, const std::vector<std::vector<int>> &ranges,
@@ -550,8 +599,7 @@ int64_t Executor::stageDeviceReductions(const Plan::Group &g, const std::vector<
   const size_t count = g.recipe.reductionOf.size();
   int64_t extent[3] = {1, 1, 1};
   for (int d = 0; d < g.recipe.rank; ++d) {
-    const ChainArg &lo = g.recipe.range[2 * d], &hi = g.recipe.range[2 * d + 1];
-    extent[d] = ranges[hi.loop][2 * hi.dim + 1] - ranges[lo.loop][2 * lo.dim];
+    extent[d] = g.recipe.range[2 * d + 1].value(ranges) - g.recipe.range[2 * d].value(ranges);
   }
   const int64_t units = gpuReductionUnits(gpuBlockFor(options().gpuBlock, g.recipe.rank), extent, g.recipe.rank);
   staging.assign(std::max<size_t>(count, 1) * units * 8, 0);
@@ -621,7 +669,7 @@ void Executor::runGroup(OPS_instance *instance, const Plan &plan, const Plan::Gr
     for (ops_dat d : snap.dats) snap.jit.push_back(readDat(d, g.device));
     for (auto &s : snap.slots) snap.slotJit.push_back(copyBytes(s.first, s.second));
     stats_.verifyGroups++;
-    if (verifyGroup(instance, snap, g, run)) stats_.verifyMismatches++;
+    if (verifyGroup(instance, snap, g, run, slots)) stats_.verifyMismatches++;
   }
 }
 

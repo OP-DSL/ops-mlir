@@ -50,11 +50,24 @@ bool Options::set(const std::string &name, const std::string &value) {
     fusionPlacement = value;
     return true;
   }
-  if (name == "OPS_JIT_FUSION_GUARDED") {
-    bool wanted = false;
-    if (!parseBool(value, wanted)) return false;
-    if (wanted) std::fprintf(stderr, "ops_jit: OPS_JIT_FUSION_GUARDED (fusing loops of different ranges) is not implemented: ignored\n");
-    fusionGuarded = false;
+  if (name == "OPS_JIT_FUSION_GUARDED") return parseBool(value, fusionGuarded);
+  if (name == "OPS_JIT_CHECKSUM") return parseBool(value, checksum);
+  if (name == "OPS_JIT_FUSION_RECOMPUTE") return parseBool(value, fusionRecompute);
+  if (name == "OPS_JIT_RECOMPUTE_MAX_OFFSETS") return parseInt(value, recomputeMaxOffsets, 0);
+  if (name == "OPS_JIT_RECOMPUTE_MAX_COST") return parseInt(value, recomputeMaxCost, 0);
+  if (name == "OPS_JIT_FUSION_MAX_DATS") return parseInt(value, fusionMaxDats, 0);
+  if (name == "OPS_JIT_FUSION_MAX_LOADS") return parseInt(value, fusionMaxLoads, 0);
+  if (name == "OPS_JIT_FUSION_MAX_COST") return parseInt(value, fusionMaxCost, 0);
+  if (name == "OPS_JIT_FUSION_BOX_RATIO") {
+    char *end = nullptr;
+    double v = std::strtod(value.c_str(), &end);
+    if (!end || *end || !(v >= 1.0)) return false;
+    fusionBoxRatio = v;
+    return true;
+  }
+  if (name == "OPS_JIT_DEAD_WRITES") {
+    if (value != "off" && value != "safe" && value != "unsafe") return false;
+    deadWrites = value;
     return true;
   }
   if (name == "OPS_JIT_SPECIALIZE") {
@@ -137,6 +150,15 @@ Options Options::fromEnvironment() {
                                 "OPS_JIT_FUSION_REORDER",
                                 "OPS_JIT_FUSION_PLACEMENT",
                                 "OPS_JIT_FUSION_GUARDED",
+                                "OPS_JIT_FUSION_BOX_RATIO",
+                                "OPS_JIT_DEAD_WRITES",
+                                "OPS_JIT_CHECKSUM",
+                                "OPS_JIT_FUSION_RECOMPUTE",
+                                "OPS_JIT_RECOMPUTE_MAX_OFFSETS",
+                                "OPS_JIT_RECOMPUTE_MAX_COST",
+                                "OPS_JIT_FUSION_MAX_DATS",
+                                "OPS_JIT_FUSION_MAX_LOADS",
+                                "OPS_JIT_FUSION_MAX_COST",
                                 "OPS_JIT_SPECIALIZE",
                                 "OPS_JIT_CACHE",
                                 "OPS_JIT_CACHE_DIR",
@@ -170,7 +192,11 @@ std::string Options::codegenDigest() const {
   s += fusion ? ";fusion=" + std::to_string(fusionMax) : ";fusion=off";
   s += fusionReorder ? ";reorder" : ";noreorder";
   s += ";placement=" + fusionPlacement;
-  s += fusionGuarded ? ";guarded" : ";noguarded";
+  s += fusionGuarded ? ";guarded=" + std::to_string(fusionBoxRatio) : ";noguarded";
+  s += ";deadwrites=" + deadWrites;
+  if (fusionRecompute) s += ";recompute=" + std::to_string(recomputeMaxOffsets) + "," + std::to_string(recomputeMaxCost);
+  if (fusionMaxDats || fusionMaxLoads || fusionMaxCost)
+    s += ";budget=" + std::to_string(fusionMaxDats) + "," + std::to_string(fusionMaxLoads) + "," + std::to_string(fusionMaxCost);
   s += ";specialize=" + specialize;
   s += ";printf=" + printfPolicy;
   s += fma ? ";fma" : ";nofma";
