@@ -571,6 +571,8 @@ std::string Executor::structuralKey(ops_kernel_descriptor **run, int n, const st
   return h.hex();
 }
 
+std::string tuneKey(const std::string &key, const Options &opts);
+
 bool Executor::runJit(OPS_instance *instance, ops_kernel_descriptor **descs, int n, const std::vector<const KernelArtifact *> &artifactsIn) {
   const Options &opts = options();
 
@@ -602,13 +604,13 @@ bool Executor::runJit(OPS_instance *instance, ops_kernel_descriptor **descs, int
     // back is never tuned.
     if (++st.seen < 2 && st.chosen < 0 && st.best.empty()) {
       if (opts.cache && planCache_)
-        if (auto hit = planCache_->lookup("tune-" + key)) st.chosen = std::atoi(hit->payload.c_str());
+        if (auto hit = planCache_->lookup(tuneKey(key, opts))) st.chosen = std::atoi(hit->payload.c_str());
     }
     if (st.seen >= 2 && st.best.empty()) {
       st.best.assign(tuneCandidates_.size(), std::numeric_limits<double>::infinity());
       st.samples.assign(tuneCandidates_.size(), 0);
       if (opts.cache && planCache_)
-        if (auto hit = planCache_->lookup("tune-" + key)) st.chosen = std::atoi(hit->payload.c_str());
+        if (auto hit = planCache_->lookup(tuneKey(key, opts))) st.chosen = std::atoi(hit->payload.c_str());
     }
     candidate = st.chosen >= 0 ? st.chosen : (st.best.empty() ? 0 : st.next);
     if (st.chosen < 0 && !st.best.empty()) tuning = &st;
@@ -650,7 +652,7 @@ bool Executor::runJit(OPS_instance *instance, ops_kernel_descriptor **descs, int
       for (size_t c = 1; c < tuning->best.size(); ++c)
         if (tuning->best[c] < 0.97 * tuning->best[0] && tuning->best[c] < tuning->best[bestIndex]) bestIndex = static_cast<int>(c);
       tuning->chosen = bestIndex;
-      if (opts.cache && planCache_) llvm::consumeError(planCache_->store("tune-" + key, "tune", std::to_string(bestIndex)));
+      if (opts.cache && planCache_) llvm::consumeError(planCache_->store(tuneKey(key, opts), "tune", std::to_string(bestIndex)));
       if (opts.explain || opts.tune > 1) {
         std::fprintf(stderr, "ops_jit: tuned a run of %d loops starting with %s: candidate %d (", m, run[0]->name, bestIndex);
         for (size_t c = 0; c < tuning->best.size(); ++c) std::fprintf(stderr, "%s%.4g", c ? " " : "", tuning->best[c]);
@@ -659,6 +661,11 @@ bool Executor::runJit(OPS_instance *instance, ops_kernel_descriptor **descs, int
     }
   }
   return true;
+}
+
+/// The cache entry of a tuning decision: the run's plan key and what the decision depends on (the tuning rules, the samples).
+std::string tuneKey(const std::string &key, const Options &opts) {
+  return "tune-v2-" + std::to_string(opts.tuneSamples) + "-" + key;
 }
 
 const Options &Executor::planOptions() const { return planOpts_ ? *planOpts_ : options(); }
