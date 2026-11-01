@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <string>
 
 namespace {
@@ -32,6 +33,7 @@ struct Driver {
   CUresult (*cuModuleLoadDataEx)(void **, const void *, unsigned, int *, void **) = nullptr;
   CUresult (*cuModuleUnload)(void *) = nullptr;
   CUresult (*cuModuleGetFunction)(void **, void *, const char *) = nullptr;
+  CUresult (*cuFuncGetAttribute)(int *, int, void *) = nullptr; // optional (OPS_JIT_GPU_REGS)
   CUresult (*cuLaunchKernel)(void *, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *, void **, void **) = nullptr;
   CUresult (*cuMemAlloc)(CUdeviceptr *, size_t) = nullptr;
   CUresult (*cuMemAllocManaged)(CUdeviceptr *, size_t, unsigned) = nullptr;
@@ -69,6 +71,7 @@ void loadDriver() {
   ok &= bind(driver.cuModuleLoadDataEx, "cuModuleLoadDataEx");
   ok &= bind(driver.cuModuleUnload, "cuModuleUnload");
   ok &= bind(driver.cuModuleGetFunction, "cuModuleGetFunction");
+  bind(driver.cuFuncGetAttribute, "cuFuncGetAttribute");
   ok &= bind(driver.cuLaunchKernel, "cuLaunchKernel");
   ok &= bind(driver.cuMemAlloc, "cuMemAlloc_v2");
   ok &= bind(driver.cuMemAllocManaged, "cuMemAllocManaged");
@@ -187,6 +190,23 @@ void *mgpuModuleGetFunction(void *module, const char *name) {
   if (debugEnabled()) std::fprintf(stderr, "ops_jit: kernel %s of module %p\n", name, module);
   void *function = nullptr;
   check(driver.cuModuleGetFunction(&function, module, name), "cuModuleGetFunction");
+  // OPS_JIT_GPU_REGS=1: the resources of each kernel, once per name (calibration of the fusion budgets).
+  static const bool regs = [] {
+    const char *v = std::getenv("OPS_JIT_GPU_REGS");
+    return v && v[0] == '1';
+  }();
+  if (regs && driver.cuFuncGetAttribute) {
+    static std::mutex m;
+    static std::set<std::string> seen;
+    std::lock_guard<std::mutex> lock(m);
+    if (seen.insert(name).second) {
+      int numRegs = -1, localBytes = -1, maxThreads = -1;
+      driver.cuFuncGetAttribute(&numRegs, /*CU_FUNC_ATTRIBUTE_NUM_REGS*/ 4, function);
+      driver.cuFuncGetAttribute(&localBytes, /*CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES*/ 3, function);
+      driver.cuFuncGetAttribute(&maxThreads, /*CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK*/ 0, function);
+      std::fprintf(stderr, "ops_jit gpu kernel %s: registers %d, local bytes %d, max threads %d\n", name, numRegs, localBytes, maxThreads);
+    }
+  }
   return function;
 }
 
