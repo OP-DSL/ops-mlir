@@ -44,6 +44,8 @@ struct JITOptions {
   bool fpContract = false;
   /// Shared libraries whose symbols the compiled code may use (libomp, runtime shims), loaded into the process.
   std::vector<std::string> sharedLibraries;
+  /// If not empty: the optimised LLVM IR of every compiled module is written to <dumpDir>/<entry>.opt.ll.
+  std::string dumpDir;
 };
 
 class JITSession {

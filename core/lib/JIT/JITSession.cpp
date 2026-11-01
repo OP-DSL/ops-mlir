@@ -20,6 +20,8 @@
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/DynamicLibrary.h"
 #include "llvm/Support/Errc.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/raw_ostream.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Target/TargetMachine.h"
@@ -192,6 +194,12 @@ llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> JITSession::compile(mlir::Mo
 
   auto optimize = mlir::makeOptimizingTransformer(impl->options.optLevel, /*sizeLevel=*/0, impl->targetMachine.get());
   if (llvm::Error e = optimize(llvmModule.get())) return std::move(e);
+  if (!impl->options.dumpDir.empty()) {
+    llvm::sys::fs::create_directories(impl->options.dumpDir);
+    std::error_code ec;
+    llvm::raw_fd_ostream os(impl->options.dumpDir + "/" + entry.str() + ".opt.ll", ec);
+    if (!ec) llvmModule->print(os, nullptr);
+  }
 
   llvm::SmallVector<char, 0> buffer;
   {

@@ -74,6 +74,9 @@ def OpsMarkNoalias : Pass<"ops-mark-noalias", "::mlir::ModuleOp"> {
     `llvm.noalias` of the argument does not reach the pointers the code loads and stores through. This pass sets it on
     the aligned pointer of each dat, using `ops.abi.noalias_args` that `convert-ops-to-scf` recorded. Distinct dats of
     a group never overlap (the lifter deduplicates by dat), which lets LLVM vectorise without run-time overlap checks.
+    The loads and stores through those pointers also get scoped alias metadata (one scope per dat, `noalias` against
+    the others): the argument attribute does not reach the body of an OpenMP region, which LLVM outlines into a
+    function that receives the pointers through a struct.
   }];
   let dependentDialects = ["::mlir::LLVM::LLVMDialect"];
 }

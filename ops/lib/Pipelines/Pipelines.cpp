@@ -157,6 +157,9 @@ llvm::Error buildCPU(mlir::OpPassManager &pm, const OptionMap &o) {
   pm.addPass(mlir::createReconcileUnrealizedCastsPass());
   pm.addPass(mlir::createCanonicalizerPass());
   pm.addPass(mlir::createCSEPass());
+  // Again, now that the descriptors are folded away: the accesses' addresses lead straight to the pointer arguments, which is
+  // where the alias scopes are attached.
+  pm.addPass(createOpsMarkNoalias());
   return llvm::Error::success();
 }
 
