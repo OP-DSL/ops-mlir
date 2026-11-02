@@ -100,6 +100,7 @@ OwningOpRef<ModuleOp> canonicalGroup(ModuleOp m, bool keepRanges) {
       loop->setAttr("block", b.getI64IntegerAttr(0));
       loop->removeAttr("ops.fused_loops");
       loop->removeAttr("ops.dead_dats");
+      loop->removeAttr("ops.unsafe_dead_dats");
       loop->removeAttr("ops.forwarded");
       loop->removeAttr("ops.group_metrics");
     });
@@ -468,12 +469,14 @@ void Executor::execute(OPS_instance *instance, ops_kernel_descriptor **descs, in
     if (!claimed[i]) {
       int j = i;
       while (j < n && !claimed[j]) ++j;
+      checkPoison(descs + i, j - i);
       ops_lazy_execute_default(instance, descs + i, j - i);
       i = j;
       continue;
     }
     int j = i;
     while (j < n && claimed[j] && j - i < opts.runMax && descs[j]->isdevice == descs[i]->isdevice) ++j; // host and device loops do not share a plan
+    checkPoison(descs + i, j - i);
     std::vector<const KernelArtifact *> runArtifacts(artifacts.begin() + i, artifacts.begin() + j);
     if (!runJit(instance, descs + i, j - i, runArtifacts)) ops_lazy_execute_default(instance, descs + i, j - i);
     i = j;
@@ -638,6 +641,7 @@ bool Executor::runJit(OPS_instance *instance, ops_kernel_descriptor **descs, int
       continue;
     }
     runGroup(instance, *plan, g, run.data(), ranges, slots, soa);
+    recordPoison(g, run.data(), ranges, slots);
   }
 
   if (tuning) {
@@ -666,6 +670,98 @@ bool Executor::runJit(OPS_instance *instance, ops_kernel_descriptor **descs, int
 /// The cache entry of a tuning decision: the run's plan key and what the decision depends on (the tuning rules, the samples).
 std::string tuneKey(const std::string &key, const Options &opts) {
   return "tune-v2-" + std::to_string(opts.tuneSamples) + "-" + key;
+}
+
+/// The groups of a run whose stores were removed on the unsafe assumption: their dats are stale in the box the group covered.
+void Executor::recordPoison(const Plan::Group &g, ops_kernel_descriptor **run, const std::vector<std::vector<int>> &ranges,
+                            const std::vector<ops_dat> &slots) {
+  if (g.recipe.unsafeDeadDats.empty()) return;
+  Poison box;
+  box.rank = g.recipe.rank;
+  for (int d = 0; d < box.rank; ++d) {
+    box.lo[d] = g.recipe.range[2 * d].value(ranges);
+    box.hi[d] = g.recipe.range[2 * d + 1].value(ranges);
+  }
+  box.group = run[g.recipe.members.front()]->name;
+  for (int slot : g.recipe.unsafeDeadDats) {
+    box.name = slots[slot]->name ? slots[slot]->name : "?";
+    box.index = slots[slot]->index;
+    auto [it, fresh] = poisoned_.try_emplace(slots[slot], box);
+    if (!fresh && it->second.index != box.index) it->second = box; // a different dat at the same address
+    if (fresh) continue;
+    for (int d = 0; d < box.rank; ++d) { // already stale: the union of the boxes
+      it->second.lo[d] = std::min(it->second.lo[d], box.lo[d]);
+      it->second.hi[d] = std::max(it->second.hi[d], box.hi[d]);
+    }
+  }
+}
+
+/// Stops the run if a loop of `descs` reads a dat whose stores unsafe dead-write elimination removed (the removal was then wrong
+/// for this application); a loop that only writes the whole stale box makes the dat valid again. Host reads cannot be seen
+/// (OPS calls the executor only when loops are queued): reportPoison says what to do about those.
+void Executor::checkPoison(ops_kernel_descriptor **descs, int n) {
+  if (poisoned_.empty()) return;
+  for (int k = 0; k < n && !poisoned_.empty(); ++k) {
+    ops_kernel_descriptor *d = descs[k];
+    int local[2 * OPS_MAX_DIM] = {0};
+    if (!ops_lazy_compute_local_range(d, local)) continue;
+    const int rank = d->block->dims;
+    for (int a = 0; a < d->nargs; ++a) {
+      const ops_arg &arg = d->args[a];
+      if (arg.argtype != OPS_ARG_DAT) continue;
+      auto it = poisoned_.find(arg.dat);
+      if (it == poisoned_.end()) continue;
+      const Poison &p = it->second;
+      if (p.index != arg.dat->index) { // the stale dat was freed; this is another one
+        poisoned_.erase(it);
+        continue;
+      }
+      if (arg.acc == OPS_WRITE) {
+        bool covers = true;
+        for (int dim = 0; dim < rank && dim < p.rank; ++dim) covers &= local[2 * dim] <= p.lo[dim] && local[2 * dim + 1] >= p.hi[dim];
+        if (covers) poisoned_.erase(it);
+        continue;
+      }
+      // The points the loop reads: its range extended by the stencil (a stride of 0 reads the whole line).
+      bool overlap = true;
+      for (int dim = 0; dim < rank && dim < p.rank && overlap; ++dim) {
+        int64_t lo = local[2 * dim], hi = local[2 * dim + 1];
+        if (arg.stencil && arg.stencil->points > 0 && arg.stencil->stride[dim] != 0) {
+          int64_t mn = 0, mx = 0;
+          for (int pnt = 0; pnt < arg.stencil->points; ++pnt) {
+            int64_t o = arg.stencil->stencil[pnt * arg.stencil->dims + dim];
+            mn = std::min(mn, o);
+            mx = std::max(mx, o);
+          }
+          lo += mn;
+          hi += mx;
+        } else if (arg.stencil && arg.stencil->stride[dim] == 0) {
+          lo = std::numeric_limits<int64_t>::min();
+          hi = std::numeric_limits<int64_t>::max();
+        }
+        overlap = lo < p.hi[dim] && hi > p.lo[dim];
+      }
+      if (!overlap) continue;
+      std::fprintf(stderr,
+                   "ops_jit: OPS_JIT_DEAD_WRITES=unsafe removed the stores to dat '%s' in a group starting with loop '%s', but loop '%s' reads it afterwards.\n"
+                   "ops_jit: the removal is not valid for this application: re-run with OPS_JIT_DEAD_WRITES=safe (the default).\n",
+                   p.name.c_str(), p.group.c_str(), d->name);
+      std::fflush(stderr);
+      poisonStopped_ = true;
+      std::exit(2);
+    }
+  }
+}
+
+void Executor::reportPoison() const {
+  if (poisoned_.empty() || poisonStopped_) return;
+  std::string names;
+  for (const auto &[dat, p] : poisoned_) names += std::string(names.empty() ? "" : ", ") + p.name;
+  std::fprintf(stderr,
+               "ops_jit: OPS_JIT_DEAD_WRITES=unsafe left the contents of these dats stale (stores removed, never overwritten): %s.\n"
+               "ops_jit: no later loop read them, but the application may read them on the host (output, checkpoints): if so the results are wrong,\n"
+               "ops_jit: re-run with OPS_JIT_DEAD_WRITES=safe (the default).\n",
+               names.c_str());
 }
 
 const Options &Executor::planOptions() const { return planOpts_ ? *planOpts_ : options(); }

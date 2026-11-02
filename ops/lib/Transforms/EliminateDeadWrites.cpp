@@ -13,7 +13,8 @@
 //
 // mode=safe is exact for the chain: the dat's memory is stale between the dropped store and the kill, and no loop
 // of the chain reads it in between. mode=unsafe also drops a temporary that the chain never overwrites; that is
-// wrong if the host or a later chain reads it after the flush, and is meant for experiments.
+// wrong if the host or a later chain reads it after the flush, and is meant for experiments: those removals are recorded in
+// `ops.unsafe_dead_dats` and the executor stops the run, saying so, when a later loop reads such a dat.
 //
 //===----------------------------------------------------------------------===//
 
@@ -135,11 +136,12 @@ struct EliminateDeadWritesPass : public impl::EliminateDeadWritesBase<EliminateD
         for (int64_t i : fwd.asArrayRef())
           if (i >= 0 && i < static_cast<int64_t>(info.args.size())) consumed.insert(info.args[i].dat);
 
-      SmallVector<int64_t> deadOperands;
+      SmallVector<int64_t> deadOperands, unsafeOperands;
       for (const auto &[dat, box] : written) {
         if (readAfterWrite.count(dat)) continue;
         // After the loop: the first later loop that touches the written points decides.
         bool dead = mode == "unsafe" && consumed.count(dat);
+        bool killed = false; // a later loop of the chain overwrites the stored points: the removal is exact (safe)
         for (size_t l = g + 1; l < loops.size(); ++l) {
           const LoopInfo &later = loops[l];
           bool reads = false, touches = false;
@@ -155,6 +157,7 @@ struct EliminateDeadWritesPass : public impl::EliminateDeadWritesBase<EliminateD
           }
           if (kills(later, dat, box)) {
             dead = true;
+            killed = true;
             break;
           }
         }
@@ -168,7 +171,11 @@ struct EliminateDeadWritesPass : public impl::EliminateDeadWritesBase<EliminateD
         });
         for (WriteOp w : stores) w.erase();
         for (auto [i, a] : llvm::enumerate(info.args))
-          if (a.dat == dat) deadOperands.push_back(static_cast<int64_t>(i));
+          if (a.dat == dat) {
+            deadOperands.push_back(static_cast<int64_t>(i));
+            // Only the assumption that nothing after this chain reads the dat justifies this removal: the executor watches for it.
+            if (!killed) unsafeOperands.push_back(static_cast<int64_t>(i));
+          }
         ++numDeadDats;
       }
       if (deadOperands.empty()) continue;
@@ -178,6 +185,7 @@ struct EliminateDeadWritesPass : public impl::EliminateDeadWritesBase<EliminateD
       for (int64_t i : deadOperands) accesses[i] = AccessModeAttr::get(chain.getContext(), AccessMode::Read);
       loop.setAccessesAttr(b.getArrayAttr(accesses));
       loop->setAttr("ops.dead_dats", b.getDenseI64ArrayAttr(deadOperands));
+      if (!unsafeOperands.empty()) loop->setAttr("ops.unsafe_dead_dats", b.getDenseI64ArrayAttr(unsafeOperands));
     }
     return success();
   }

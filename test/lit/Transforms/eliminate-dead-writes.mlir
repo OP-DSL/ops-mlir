@@ -13,6 +13,7 @@
 // SAFE: ops.write
 // UNSAFE-LABEL: ops.chain @killed
 // UNSAFE: ops.dead_dats = array<i64: 1>
+// UNSAFE-NOT: ops.unsafe_dead_dats
 // OFF-LABEL: ops.chain @killed
 // OFF-NOT: ops.dead_dats
 ops.chain @killed(%a: !ops.dat<f64, 2, 1>, %t: !ops.dat<f64, 2, 1>, %b: !ops.dat<f64, 2, 1>,
@@ -55,6 +56,7 @@ ops.chain @killed(%a: !ops.dat<f64, 2, 1>, %t: !ops.dat<f64, 2, 1>, %b: !ops.dat
 // SAFE: ops.return
 // UNSAFE-LABEL: ops.chain @end_of_chain
 // UNSAFE: ops.dead_dats = array<i64: 1>,
+// UNSAFE: ops.unsafe_dead_dats = array<i64: 1>
 ops.chain @end_of_chain(%a: !ops.dat<f64, 2, 1>, %t: !ops.dat<f64, 2, 1>, %b: !ops.dat<f64, 2, 1>,
                         %lo0: index, %hi0: index, %lo1: index, %hi1: index,
                         %lo2: index, %hi2: index, %lo3: index, %hi3: index)

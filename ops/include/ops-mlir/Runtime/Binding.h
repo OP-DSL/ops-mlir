@@ -43,6 +43,7 @@ struct GroupRecipe {
   std::vector<RangeBound> range;      ///< 2 * rank entries: lo0, hi0, lo1, hi1, ...
   std::vector<ChainArg> scalars;      ///< scalar arguments (globals, constants; range bounds of guarded members, as index)
   std::vector<int> deadDats;          ///< dat slots some member writes but whose writes ops-eliminate-dead-writes removed
+  std::vector<int> unsafeDeadDats;    ///< dat slots whose stores were removed on the unsafe assumption (ops.unsafe_dead_dats)
   std::vector<int64_t> metrics;       ///< the planner's measures (dats, points read, operations, recomputed pairs), if any
   std::vector<int> reductionOf;       ///< per result of the group: index into Lifted::reductions, or -1
   std::vector<std::string> resultElem; ///< element type name per result

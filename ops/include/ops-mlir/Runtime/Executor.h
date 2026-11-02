@@ -97,6 +97,25 @@ private:
   Stats stats_;
   std::map<std::string, std::pair<double, double>> checksums_; ///< OPS_JIT_CHECKSUM: dat name -> (sum, sum of |x|)
   void recordChecksums(ops_kernel_descriptor **descs, int n);
+
+  /// OPS_JIT_DEAD_WRITES=unsafe: dats whose stores were removed on the assumption that nothing reads them later, with the box
+  /// (local coordinates) that is stale. A later loop that reads one stops the run (checkPoison); a write-only loop covering the
+  /// box makes the dat valid again.
+  struct Poison {
+    int rank = 0;
+    int64_t lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
+    std::string group; ///< first loop of the group that dropped the stores
+    std::string name;  ///< of the dat (kept: the dat may be freed by OPS before the exit report)
+    int index = -1;    ///< creation index of the dat: a new dat at the address of a freed one is not the stale one
+  };
+  bool poisonStopped_ = false;
+  std::map<ops_dat, Poison> poisoned_;
+  void recordPoison(const Plan::Group &g, ops_kernel_descriptor **run, const std::vector<std::vector<int>> &ranges, const std::vector<ops_dat> &slots);
+  void checkPoison(ops_kernel_descriptor **descs, int n);
+public:
+  /// At exit: dats that are still stale (the host may read them).
+  void reportPoison() const;
+private:
   int deviceState_ = -1; ///< -1 unknown, 0 no device, 1 ready
 
   // Planning options: the runtime's, or those of the candidate being tried (OPS_JIT_TUNE).

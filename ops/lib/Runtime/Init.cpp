@@ -24,6 +24,7 @@ bool initialised = false;
 void atExit() {
   if (ops_mlir::runtime::options().stats) ops_mlir::runtime::executor().printStats();
   if (ops_mlir::runtime::options().checksum) ops_mlir::runtime::executor().printChecksums();
+  ops_mlir::runtime::executor().reportPoison();
 }
 } // namespace
 
