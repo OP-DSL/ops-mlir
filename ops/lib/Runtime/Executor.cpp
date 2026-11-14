@@ -189,6 +189,14 @@ void writeDat(ops_dat d, const std::vector<char> &bytes, bool device) {
   else std::memcpy(d->data, bytes.data(), bytes.size());
 }
 
+/// The thread block of the generated kernels: OPS_JIT_GPU_BLOCK, else 32x4 on CUDA (one warp spans 32 points of a row) and 64x2 on
+/// HIP (one 64-lane wavefront spans 64 points of a row: on MI250X the 32x4 shape, a wavefront over two rows, made the fused
+/// stencil groups of TGV up to 25% slower).
+std::string gpuBlockOf(const Options &o) {
+  if (!o.gpuBlock.empty()) return o.gpuBlock;
+  return std::string(opdsl::gpu::gpuRuntime()) == "hip" ? "64,2,1" : "32,4,1";
+}
+
 /// Number of elements of a reduction buffer: one per warp (or per thread when the block is not whole warps) of the grid that the
 /// lowering launches for the ranges `lo/hi` (see convert-ops-to-scf, target gpu).
 int64_t gpuReductionUnits(const std::array<int64_t, 3> &block, const int64_t *extent, int rank) {
@@ -379,7 +387,7 @@ PipelineSettings pipelineSettingsFor(const Options &o, ops_kernel_descriptor *fi
   s.omp = o.omp;
   s.loops = o.loops;
   s.affinePasses = o.affinePasses;
-  s.gpuBlock = o.gpuBlock;
+  s.gpuBlock = gpuBlockOf(o);
   s.ptxasOptions = o.ptxasOpts;
   if (first->isdevice) {
     s.gpuIndex32 = o.gpuIndex32 && datsFit32(first->block->instance);
@@ -833,7 +841,7 @@ int64_t Executor::stageDeviceReductions(const Plan::Group &g, const std::vector<
   for (int d = 0; d < g.recipe.rank; ++d) {
     extent[d] = g.recipe.range[2 * d + 1].value(ranges) - g.recipe.range[2 * d].value(ranges);
   }
-  const int64_t units = gpuReductionUnits(gpuBlockFor(options().gpuBlock, g.recipe.rank), extent, g.recipe.rank);
+  const int64_t units = gpuReductionUnits(gpuBlockFor(gpuBlockOf(options()), g.recipe.rank), extent, g.recipe.rank);
   // No reductions: no staging (one partial per warp of a large grid is tens of MB to zero on the host at every call).
   if (count == 0) return units;
   staging.assign(count * units * 8, 0);

@@ -213,7 +213,7 @@ std::string Options::codegenDigest() const {
   s += ";printf=" + printfPolicy;
   s += fma ? ";fma" : ";nofma";
   s += gpuIndex32 ? ";index32" : ";index64";
-  s += ";gpu=" + gpuBlock + "," + gpuArch + "," + ptxasOpts;
+  s += ";gpu=" + (gpuBlock.empty() ? std::string("auto") : gpuBlock) + "," + gpuArch + "," + ptxasOpts;
   return s;
 }
 

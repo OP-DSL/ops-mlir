@@ -91,7 +91,7 @@ same from code, before the first loop):
 | `OPS_JIT_CACHE`, `OPS_JIT_CACHE_DIR` | 1, `~/.cache/opdsl-jit` | persistent cache of compiled code (also `$XDG_CACHE_HOME/opdsl-jit`) |
 | `OPS_JIT_RUN_MAX` | 512 | most loops planned together |
 | `OPS_JIT_GPU` | the first available | GPU runtime: `cuda` (NVIDIA, `ops-jit-cuda`) or `hip` (AMD, `ops-jit-rocm`; kernels need the ROCm device libraries: `ROCM_PATH`, default `/opt/rocm`) |
-| `OPS_JIT_GPU_BLOCK` | 32,4,1 | thread block of generated GPU kernels |
+| `OPS_JIT_GPU_BLOCK` | 32,4,1 (CUDA), 64,2,1 (HIP) | thread block of generated GPU kernels (x fastest; dimensions beyond the loop rank fold into x) |
 | `OPS_JIT_GPU_ARCH` | the device | e.g. `sm_80`, `gfx90a` |
 | `OPS_JIT_PTXAS_OPTS` | | e.g. `-v` to see register use |
 | `OPS_JIT_SYNC` | 0 | synchronise after every GPU launch (debugging) |
