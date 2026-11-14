@@ -1,5 +1,7 @@
 #include "ops-mlir/Runtime/Executor.h"
 
+#include "ops-mlir/Analysis/KernelMetrics.h"
+
 #include "ops-mlir/Dialect/OPS/IR/OPSOps.h"
 #include "ops-mlir/Pipelines/GroupModules.h"
 #include "ops-mlir/Pipelines/Pipelines.h"
@@ -753,6 +755,25 @@ void Executor::checkPoison(ops_kernel_descriptor **descs, int n) {
   }
 }
 
+void Executor::writeProfile() const {
+  const Options &opts = options();
+  if (opts.profile.empty()) return;
+  FILE *f = std::fopen(opts.profile.c_str(), "a");
+  if (!f) return;
+  for (const auto &[key, plan] : plans_)
+    for (size_t g = 0; g < plan->groups.size(); ++g) {
+      const Plan::Group &pg = plan->groups[g];
+      if (!pg.code || pg.calls == 0) continue;
+      std::fprintf(f, "{\"plan\": \"%.16s\", \"group\": %zu, \"entry\": \"%s\", \"device\": %s, \"calls\": %llu, \"seconds\": %.9g, "
+                      "\"planner\": [%lld, %lld, %lld, %lld], \"dead\": %zu, \"members\": %s, \"metrics\": %s}\n",
+                   key.c_str(), g, pg.code->entry.c_str(), pg.device ? "true" : "false", (unsigned long long)pg.calls, pg.seconds,
+                   (long long)(pg.recipe.metrics.size() > 0 ? pg.recipe.metrics[0] : 0), (long long)(pg.recipe.metrics.size() > 1 ? pg.recipe.metrics[1] : 0),
+                   (long long)(pg.recipe.metrics.size() > 2 ? pg.recipe.metrics[2] : 0), (long long)(pg.recipe.metrics.size() > 3 ? pg.recipe.metrics[3] : 0),
+                   pg.recipe.deadDats.size(), pg.membersJson.c_str(), pg.metricsJson.empty() ? "{}" : pg.metricsJson.c_str());
+    }
+  std::fclose(f);
+}
+
 void Executor::reportPoison() const {
   if (poisoned_.empty() || poisonStopped_) return;
   std::string names;
@@ -859,6 +880,10 @@ void Executor::runGroup(OPS_instance *instance, const Plan &plan, const Plan::Gr
   }
 
   combineReductions(plan, g, run, inv, staging, units);
+  if (!opts.profile.empty()) {
+    g.calls++;
+    g.seconds += seconds;
+  }
 
   const double share = seconds / std::max<size_t>(1, g.recipe.members.size());
   for (int k : g.recipe.members) {
@@ -951,6 +976,26 @@ std::shared_ptr<Plan> Executor::buildPlan(ops_kernel_descriptor **run, int n, co
   if (groups.size() != recipes.size()) return fail("internal: groups and recipes disagree");
   compileGroups(*plan, groups, recipes, run);
   plan->reductions = lifted.reductions;
+  if (!opts.profile.empty() && plan->groups.size() == groups.size())
+    for (size_t g = 0; g < groups.size(); ++g) {
+      Plan::Group &pg = plan->groups[g];
+      for (ChainOp chain : groups[g].module->getOps<ChainOp>()) {
+        auto rv = chain->getAttrOfType<ArrayAttr>("ops.range_values");
+        chain.walk([&](ParLoopOp loop) {
+          if (!rv || rv.empty()) return;
+          auto range = cast<DenseI64ArrayAttr>(rv[0]).asArrayRef();
+          pg.metricsJson = computeKernelMetrics(loop, range).toJson();
+        });
+      }
+      std::string members = "[";
+      for (size_t k = 0; k < pg.recipe.members.size(); ++k) {
+        int idx = pg.recipe.members[k];
+        members += std::string(k ? ", " : "") + "{\"name\": \"" + run[idx]->name + "\", \"range\": [";
+        for (size_t r = 0; r < ranges[idx].size(); ++r) members += (r ? ", " : "") + std::to_string(ranges[idx][r]);
+        members += "]}";
+      }
+      pg.membersJson = members + "]";
+    }
 
   if (opts.plan) {
     std::fprintf(stderr, "ops_jit: plan for %d loops: %zu groups\n", n, plan->groups.size());

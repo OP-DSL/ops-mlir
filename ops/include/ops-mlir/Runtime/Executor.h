@@ -42,6 +42,10 @@ struct Plan {
     GroupRecipe recipe;
     std::shared_ptr<GroupCode> code;
     bool device = false; ///< lowered for the GPU: the data are the device copies, reductions come back through buffers
+    // OPS_JIT_PROFILE: the static measures of the group's loop, its members (name and local range), calls and time.
+    std::string metricsJson, membersJson;
+    mutable uint64_t calls = 0;
+    mutable double seconds = 0;
   };
   std::vector<Group> groups;
   std::vector<ReductionRef> reductions;
@@ -65,6 +69,8 @@ public:
   void execute(OPS_instance *instance, ops_kernel_descriptor **descs, int n);
 
   void printStats() const;
+  /// OPS_JIT_PROFILE: one JSON line per group of every plan (measures, members, calls, time) to the file named.
+  void writeProfile() const;
   /// OPS_JIT_CHECKSUM: the checksums of the dats as the last flush that wrote each of them left them.
   void printChecksums() const;
   Stats &stats() { return stats_; }
