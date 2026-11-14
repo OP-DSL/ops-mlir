@@ -156,11 +156,11 @@ template <typename T> void compareElements(const char *a, const char *b, size_t 
 double relativeDifference(const char *type, const char *a, const char *b, size_t bytes, size_t &differing) {
   double maxDiff = 0, maxAbs = 0;
   differing = 0;
-  std::string t = type ? type : "";
-  if (t == "double") compareElements<double>(a, b, bytes / 8, maxDiff, maxAbs, differing);
-  else if (t == "float") compareElements<float>(a, b, bytes / 4, maxDiff, maxAbs, differing);
+  std::string t = elemName(type ? type : "");
+  if (t == "f64") compareElements<double>(a, b, bytes / 8, maxDiff, maxAbs, differing);
+  else if (t == "f32") compareElements<float>(a, b, bytes / 4, maxDiff, maxAbs, differing);
 #ifdef __FLT16_MAX__
-  else if (t == "half") compareElements<_Float16>(a, b, bytes / 2, maxDiff, maxAbs, differing);
+  else if (t == "f16") compareElements<_Float16>(a, b, bytes / 2, maxDiff, maxAbs, differing);
 #endif
   else compareElements<int32_t>(a, b, bytes / 4, maxDiff, maxAbs, differing);
   if (maxDiff == 0) return 0;
@@ -168,10 +168,10 @@ double relativeDifference(const char *type, const char *a, const char *b, size_t
 }
 
 double toleranceFor(const char *type) {
-  std::string t = type ? type : "";
-  if (t == "double") return 1e-12;
-  if (t == "float") return options().verifyFloatTol;
-  if (t == "half") return options().verifyHalfTol; // 11 bits of mantissa; the AOT code rounds a whole expression once, the JIT every operation
+  std::string t = elemName(type ? type : "");
+  if (t == "f64") return 1e-12;
+  if (t == "f32") return options().verifyFloatTol;
+  if (t == "f16") return options().verifyHalfTol; // 11 bits of mantissa; the AOT code rounds a whole expression once, the JIT every operation
   return 0;
 }
 
@@ -383,8 +383,9 @@ PipelineSettings pipelineSettingsFor(const Options &o, ops_kernel_descriptor *fi
   s.ptxasOptions = o.ptxasOpts;
   if (first->isdevice) {
     s.gpuIndex32 = o.gpuIndex32 && datsFit32(first->block->instance);
-    s.gpuArch = o.gpuArch.empty() ? opdsl::gpu::cudaDeviceArch() : o.gpuArch;
-    s.gpuFeatures = ptxFeature();
+    s.gpuRuntime = opdsl::gpu::gpuRuntime();
+    s.gpuArch = o.gpuArch.empty() ? opdsl::gpu::gpuDeviceArch() : o.gpuArch;
+    if (s.gpuRuntime == "cuda") s.gpuFeatures = ptxFeature();
   }
   return s;
 }
@@ -418,11 +419,15 @@ void Executor::run(OPS_instance *instance, ops_kernel_descriptor **descs, int n,
 
 bool Executor::deviceReady() {
   if (deviceState_ < 0) {
-    deviceState_ = opdsl::gpu::cudaAvailable() ? 1 : 0;
-    if (deviceState_) {
+    deviceState_ = opdsl::gpu::gpuAvailable() ? 1 : 0;
+    if (deviceState_ && std::string(opdsl::gpu::gpuRuntime()) == "cuda") {
       // The NVVM target finds ptxas and libdevice through the toolkit path: the usual variables, else the CUDA used to build OPS.
       if (!std::getenv("CUDA_ROOT") && !std::getenv("CUDA_HOME") && !std::getenv("CUDA_PATH"))
         if (const char *root = std::getenv("CUDA_INSTALL_PATH")) ::setenv("CUDA_ROOT", root, 0);
+    } else if (deviceState_ && options().gpuArch.empty() && !*opdsl::gpu::gpuDeviceArch()) {
+      // AMD binaries are specific to the chip: without it the device loops run OPS's code.
+      std::fprintf(stderr, "ops_jit: the architecture of the HIP device is unknown: set OPS_JIT_GPU_ARCH (e.g. gfx90a)\n");
+      deviceState_ = 0;
     }
   }
   return deviceState_ == 1;
