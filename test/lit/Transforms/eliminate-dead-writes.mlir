@@ -107,3 +107,38 @@ ops.chain @read_later(%a: !ops.dat<f64, 2, 1>, %t: !ops.dat<f64, 2, 1>, %b: !ops
   }
   ops.return
 }
+
+// A loop whose every store is dead is removed, and the chain's ops.range_values with it (the later loops keep theirs).
+// RUN: ops-opt %s -ops-eliminate-dead-writes | FileCheck %s --check-prefix=ERASE
+// ERASE-LABEL: ops.chain @erased
+// ERASE-SAME: ops.range_values = [array<i64: 0, 8, 0, 4>, array<i64: 0, 8, 0, 8>]
+// ERASE-COUNT-2: ops.par_loop
+// ERASE-NOT: ops.par_loop
+ops.chain @erased(%a: !ops.dat<f64, 2, 1>, %t: !ops.dat<f64, 2, 1>, %b: !ops.dat<f64, 2, 1>,
+                  %lo0: index, %hi0: index, %lo1: index, %hi1: index,
+                  %lo2: index, %hi2: index, %lo3: index, %hi3: index,
+                  %lo4: index, %hi4: index, %lo5: index, %hi5: index)
+    attributes {"ops.range_values" = [array<i64: 0, 8, 0, 8>, array<i64: 0, 8, 0, 4>, array<i64: 0, 8, 0, 8>]} {
+  ops.par_loop range(%lo0, %hi0, %lo1, %hi1)
+      dats(%a : !ops.dat<f64, 2, 1> read #ops.stencil<[[0, 0]]>, %t : !ops.dat<f64, 2, 1> write #ops.stencil<[[0, 0]]>)
+      scalars() {
+  ^bb0(%x: !ops.acc<f64, 2, 1>, %y: !ops.acc<f64, 2, 1>):
+    %v = ops.read %x[0, 0] : !ops.acc<f64, 2, 1> -> f64
+    ops.write %y[0, 0], %v : !ops.acc<f64, 2, 1>
+  }
+  ops.par_loop range(%lo2, %hi2, %lo3, %hi3)
+      dats(%a : !ops.dat<f64, 2, 1> read #ops.stencil<[[0, 0]]>, %b : !ops.dat<f64, 2, 1> write #ops.stencil<[[0, 0]]>)
+      scalars() {
+  ^bb0(%x: !ops.acc<f64, 2, 1>, %y: !ops.acc<f64, 2, 1>):
+    %v = ops.read %x[0, 0] : !ops.acc<f64, 2, 1> -> f64
+    ops.write %y[0, 0], %v : !ops.acc<f64, 2, 1>
+  }
+  ops.par_loop range(%lo4, %hi4, %lo5, %hi5)
+      dats(%a : !ops.dat<f64, 2, 1> read #ops.stencil<[[0, 0]]>, %t : !ops.dat<f64, 2, 1> write #ops.stencil<[[0, 0]]>)
+      scalars() {
+  ^bb0(%x: !ops.acc<f64, 2, 1>, %y: !ops.acc<f64, 2, 1>):
+    %v = ops.read %x[0, 0] : !ops.acc<f64, 2, 1> -> f64
+    ops.write %y[0, 0], %v : !ops.acc<f64, 2, 1>
+  }
+  ops.return
+}

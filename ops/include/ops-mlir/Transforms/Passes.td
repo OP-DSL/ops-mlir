@@ -121,13 +121,15 @@ def EliminateDeadWrites : Pass<"ops-eliminate-dead-writes", "::mlir::ModuleOp"> 
     may still read the dat, so this is only right for true temporaries. The operand becomes
     read-only and the loop records the operand indices in `ops.dead_dats` (the executor's verify mode does not
     compare those dats); the removals that only `mode=unsafe` justifies are also in `ops.unsafe_dead_dats`, which the
-    executor watches (it stops the run if a later loop reads such a dat).
+    executor watches (it stops the run if a later loop reads such a dat). A loop left without stores, reductions or
+    prints is removed, and `ops.range_values` with it.
   }];
   let options = [
     Option<"mode", "mode", "std::string", /*default=*/"\"safe\"", "off, safe (overwritten later in the chain) or unsafe">
   ];
   let statistics = [
-    Statistic<"numDeadDats", "dead-dats", "dats of loops whose stores were removed">
+    Statistic<"numDeadDats", "dead-dats", "dats of loops whose stores were removed">,
+    Statistic<"numDeadLoops", "dead-loops", "loops left without stores, removed">
   ];
   let dependentDialects = ["::ops_mlir::ops::OPSDialect"];
 }

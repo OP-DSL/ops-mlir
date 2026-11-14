@@ -187,6 +187,32 @@ struct EliminateDeadWritesPass : public impl::EliminateDeadWritesBase<EliminateD
       loop->setAttr("ops.dead_dats", b.getDenseI64ArrayAttr(deadOperands));
       if (!unsafeOperands.empty()) loop->setAttr("ops.unsafe_dead_dats", b.getDenseI64ArrayAttr(unsafeOperands));
     }
+
+    // A loop left without stores (and without reductions or prints) does nothing: remove it here, keeping ops.range_values
+    // aligned with the loops (the canonicaliser would erase it without updating the chain's attribute, and every later
+    // loop's concrete range would then be its predecessor's: wrong under ops-specialize).
+    auto ranges = chain->getAttrOfType<ArrayAttr>("ops.range_values");
+    SmallVector<ParLoopOp> all;
+    for (Operation &op : chain.getBody().front())
+      if (auto l = dyn_cast<ParLoopOp>(&op)) all.push_back(l);
+    if (ranges && ranges.size() == all.size()) {
+      SmallVector<Attribute> kept;
+      bool erased = false;
+      for (auto [i, l] : llvm::enumerate(all)) {
+        bool inert = l->getNumResults() == 0 && !l.isBodyEmpty();
+        l.getBody().walk([&](Operation *op) {
+          if (isa<WriteOp, PrintOp, ReduceOp>(op)) inert = false;
+        });
+        if (inert) {
+          l.erase();
+          erased = true;
+          ++numDeadLoops;
+          continue;
+        }
+        kept.push_back(ranges[i]);
+      }
+      if (erased) chain->setAttr("ops.range_values", b.getArrayAttr(kept));
+    }
     return success();
   }
 };
