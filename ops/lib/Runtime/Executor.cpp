@@ -765,11 +765,12 @@ void Executor::writeProfile() const {
       const Plan::Group &pg = plan->groups[g];
       if (!pg.code || pg.calls == 0) continue;
       std::fprintf(f, "{\"plan\": \"%.16s\", \"group\": %zu, \"entry\": \"%s\", \"device\": %s, \"calls\": %llu, \"seconds\": %.9g, "
-                      "\"planner\": [%lld, %lld, %lld, %lld], \"dead\": %zu, \"members\": %s, \"metrics\": %s}\n",
+                      "\"planner\": [%lld, %lld, %lld, %lld], \"dead\": %zu, \"members\": %s, \"dat_names\": %s, \"metrics\": %s}\n",
                    key.c_str(), g, pg.code->entry.c_str(), pg.device ? "true" : "false", (unsigned long long)pg.calls, pg.seconds,
                    (long long)(pg.recipe.metrics.size() > 0 ? pg.recipe.metrics[0] : 0), (long long)(pg.recipe.metrics.size() > 1 ? pg.recipe.metrics[1] : 0),
                    (long long)(pg.recipe.metrics.size() > 2 ? pg.recipe.metrics[2] : 0), (long long)(pg.recipe.metrics.size() > 3 ? pg.recipe.metrics[3] : 0),
-                   pg.recipe.deadDats.size(), pg.membersJson.c_str(), pg.metricsJson.empty() ? "{}" : pg.metricsJson.c_str());
+                   pg.recipe.deadDats.size(), pg.membersJson.c_str(), pg.datNamesJson.empty() ? "[]" : pg.datNamesJson.c_str(),
+                   pg.metricsJson.empty() ? "{}" : pg.metricsJson.c_str());
     }
   std::fclose(f);
 }
@@ -986,6 +987,16 @@ std::shared_ptr<Plan> Executor::buildPlan(ops_kernel_descriptor **run, int n, co
           auto range = cast<DenseI64ArrayAttr>(rv[0]).asArrayRef();
           pg.metricsJson = computeKernelMetrics(loop, range).toJson();
         });
+      }
+      // The OPS names of the group's dats, in the order of its operands (= the order of the metrics' dats).
+      {
+        std::vector<ops_dat> slotDats = datSlots(run, n);
+        std::string names = "[";
+        for (size_t k = 0; k < pg.recipe.datSlots.size(); ++k) {
+          ops_dat d = slotDats[pg.recipe.datSlots[k]];
+          names += std::string(k ? ", " : "") + "\"" + (d && d->name ? d->name : "?") + "\"";
+        }
+        pg.datNamesJson = names + "]";
       }
       std::string members = "[";
       for (size_t k = 0; k < pg.recipe.members.size(); ++k) {

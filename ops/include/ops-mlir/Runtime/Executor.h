@@ -43,7 +43,7 @@ struct Plan {
     std::shared_ptr<GroupCode> code;
     bool device = false; ///< lowered for the GPU: the data are the device copies, reductions come back through buffers
     // OPS_JIT_PROFILE: the static measures of the group's loop, its members (name and local range), calls and time.
-    std::string metricsJson, membersJson;
+    std::string metricsJson, membersJson, datNamesJson;
     mutable uint64_t calls = 0;
     mutable double seconds = 0;
   };
