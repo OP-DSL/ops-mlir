@@ -834,7 +834,9 @@ int64_t Executor::stageDeviceReductions(const Plan::Group &g, const std::vector<
     extent[d] = g.recipe.range[2 * d + 1].value(ranges) - g.recipe.range[2 * d].value(ranges);
   }
   const int64_t units = gpuReductionUnits(gpuBlockFor(options().gpuBlock, g.recipe.rank), extent, g.recipe.rank);
-  staging.assign(std::max<size_t>(count, 1) * units * 8, 0);
+  // No reductions: no staging (one partial per warp of a large grid is tens of MB to zero on the host at every call).
+  if (count == 0) return units;
+  staging.assign(count * units * 8, 0);
   char *base = static_cast<char *>(deviceScratch(staging.size()));
   for (size_t r = 0; r < count; ++r) buffers.push_back(base + r * units * 8);
   return units;
