@@ -10,6 +10,7 @@
 // RUN: not ops-opt %s -ops-jit-rocm="format=cubin" 2>&1 | FileCheck %s --check-prefix=ROCMFORMAT
 // RUN: not ops-opt %s -ops-jit-rocm="ptxas=-v" 2>&1 | FileCheck %s --check-prefix=ROCMBOGUS
 // RUN: ops-opt %s -ops-jit-rocm="chip=gfx90a block=64x4x1" | FileCheck %s
+// RUN: ops-opt %s -ops-jit-rocm="chip=gfx90a index32=true" | FileCheck %s
 // RUN: ops-opt %s -ops-jit-plan="max-loops=2 reorder=false" | FileCheck %s
 // RUN: ops-opt %s -ops-jit-plan="max-loops=2,reorder=false" | FileCheck %s
 
@@ -22,7 +23,7 @@
 // PLACEMENT: option 'placement' must be earliest, latest or traffic, got 'middle'
 // NOOPTS: unknown option 'anything' (there are none)
 // ROCMFORMAT: option 'format' must be fatbin, bin, isa, llvm or offloading, got 'cubin'
-// ROCMBOGUS: unknown option 'ptxas' (known: chip, features, wave64, block, format, rocm, specialize, soa, fma, restrict)
+// ROCMBOGUS: unknown option 'ptxas' (known: chip, features, wave64, block, format, rocm, specialize, soa, fma, restrict, index32)
 // CHECK: ops.chain
 ops.chain @empty() {
   ops.return
