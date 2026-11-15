@@ -101,6 +101,15 @@ guarded members and recomputation.
   group consumed the value itself and nothing later in the chain touches it (`unsafe`: the host or a later flush may read it). Verify mode
   does not compare the dats whose stores were removed (`ops.dead_dats`); `OPS_JIT_CHECKSUM` compares whole runs instead.
 
+**MPI.** OPS exchanges halos per loop, at the loop's own depth, from its global range, and the messages of a dimension are matched by
+arrival (the tag is the dimension, not the dat), so every rank has to make the same exchanges in the same order. A rank plans from its
+local ranges and skips the loops it has nothing to do on, so its footprints and groups differ from its neighbours'; with reordering,
+independent loops moved differently on different ranks, which gave truncated messages, hangs, and would give wrong halos where message
+sizes agree. With more than one process the executor therefore keeps the loops in program order (the consecutive planner decides
+conflicts per dat, not per footprint, so its exchange sequence does not depend on the groups), and also turns off recomputation (the halo
+of a recomputed dat would be exchanged before its producer ran) and the run-time tuner (each rank would pick by its own timings). Loops
+over edge dats are not claimed (they run through OPS). Planning from global ranges would allow reordering again.
+
 **Fusion cost model** (`Analysis/FusionCostModel`, opt-in: `cost-model=` of `ops-fuse-point-local` and `ops-jit-plan`,
 `OPS_JIT_FUSION_MODEL`). The group budgets are a blunt proxy; the cost model predicts the time of one GPU kernel from its static
 measures (`KernelMetrics`: per dat the element size, components, access and stencil extent; loads, distinct points read, stores;

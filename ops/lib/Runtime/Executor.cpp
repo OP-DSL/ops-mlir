@@ -393,7 +393,11 @@ PipelineSettings pipelineSettingsFor(const Options &o, ops_kernel_descriptor *fi
   PipelineSettings s;
   s.fusion = o.fusion;
   s.fusionMax = o.fusionMax;
-  s.fusionReorder = o.fusionReorder;
+  // With more than one process the loops keep their program order. A rank plans from its own (local) ranges, so the footprints and
+  // the groups differ between ranks, and reordering independent loops would change the order of the halo exchanges: they are matched
+  // by arrival only (the messages of OPS are tagged by dimension, not by dat), so ranks that disagree get a truncated message, hang,
+  // or exchange the wrong dats. In program order the sequence is the same on every rank, whatever the groups.
+  s.fusionReorder = o.fusionReorder && ops_num_procs() == 1;
   s.fusionPlacement = o.fusionPlacement;
   s.fusionGuarded = o.fusionGuarded;
   s.fusionBoxRatio = o.fusionBoxRatio;
@@ -575,7 +579,7 @@ void Executor::printChecksums() const {
 std::string Executor::structuralKey(ops_kernel_descriptor **run, int n, const std::vector<std::vector<int>> &ranges,
                                     const std::vector<const KernelArtifact *> &artifacts, bool soa) {
   opdsl::Hasher h;
-  h.add(planOptions().codegenDigest()).addBool(soa).addInt(kCodeFormat).addBool(n > 0 && datsFit32(run[0]->block->instance));
+  h.add(planOptions().codegenDigest()).addBool(soa).addInt(kCodeFormat).addBool(n > 0 && datsFit32(run[0]->block->instance)).addBool(ops_num_procs() > 1);
   std::map<int, int> slotOf;
   std::set<std::string> boundDone;
   for (int k = 0; k < n; ++k) {
@@ -649,7 +653,8 @@ bool Executor::runJit(OPS_instance *instance, ops_kernel_descriptor **descs, int
   // OPS_JIT_TUNE: the same run comes back (every time step); try each candidate plan on its first occurrences, keep the fastest.
   TuneState *tuning = nullptr;
   int candidate = -1;
-  if (opts.tune && plan->declined.empty()) {
+  // (Not with several processes: each would pick its own plan by its own timings.)
+  if (opts.tune && ops_num_procs() == 1 && plan->declined.empty()) {
     initTuneCandidates();
     TuneState &st = tune_[key];
     // The first occurrence of a run runs as planned (it pays for loading modules and first touches): a run that never comes
