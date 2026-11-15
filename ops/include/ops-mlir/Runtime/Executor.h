@@ -142,6 +142,7 @@ private:
   std::vector<Options> tuneCandidates_;
   void initTuneCandidates();
   void *scratch_ = nullptr;
+  std::vector<char> reductionStaging_; ///< host landing area of the device reduction partials, kept between calls (no zero-fill, no page faults)
   size_t scratchBytes_ = 0;
   /// Device memory for the reduction buffers of a group (grows, never shrinks).
   void *deviceScratch(size_t bytes);

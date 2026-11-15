@@ -123,6 +123,43 @@ template <typename T> void combineInto(char *slot, T value, ReductionKind kind) 
   std::memcpy(slot, &next, sizeof(T));
 }
 
+/// Combines `n` partial values (one per 8 bytes of `base`: a warp each) into the handle at `slot`. A grid of 7680^2 points has 1.8
+/// million of them, so this is a tight loop: eight independent accumulators over consecutive partials (a fixed association, so the
+/// result does not depend on the compiler or the machine, and the loop vectorises), then the lanes in order, then the handle's
+/// value. The last bits of a sum can differ from a strictly sequential one; MIN and MAX are unchanged (except for NaNs).
+template <typename T, typename Op> T foldLanes(T init, const char *base, int64_t n, Op op) {
+  constexpr int L = 8;
+  auto at = [&](int64_t k) {
+    T v;
+    std::memcpy(&v, base + k * 8, sizeof(T));
+    return v;
+  };
+  if (n < L) {
+    T acc = init;
+    for (int64_t k = 0; k < n; ++k) acc = op(acc, at(k));
+    return acc;
+  }
+  T lane[L];
+  for (int j = 0; j < L; ++j) lane[j] = at(j);
+  int64_t k = L;
+  for (; k + L <= n; k += L)
+    for (int j = 0; j < L; ++j) lane[j] = op(lane[j], at(k + j));
+  T acc = lane[0];
+  for (int j = 1; j < L; ++j) acc = op(acc, lane[j]);
+  for (; k < n; ++k) acc = op(acc, at(k));
+  return op(init, acc);
+}
+
+template <typename T> void foldPartials(char *slot, const char *base, int64_t n, ReductionKind kind) {
+  T cur;
+  std::memcpy(&cur, slot, sizeof(T));
+  T next;
+  if (kind == ReductionKind::Add) next = foldLanes<T>(cur, base, n, [](T a, T b) { return a + b; });
+  else if (kind == ReductionKind::Min) next = foldLanes<T>(cur, base, n, [](T a, T b) { return a < b ? a : b; });
+  else next = foldLanes<T>(cur, base, n, [](T a, T b) { return a > b ? a : b; });
+  std::memcpy(slot, &next, sizeof(T));
+}
+
 
 /// Everything OPS_JIT_VERIFY needs to know about one group before and after it ran.
 struct Snapshot {
@@ -268,22 +305,10 @@ void combineReductions(const Plan &plan, const Plan::Group &g, ops_kernel_descri
     char *slot = ops_lazy_reduction_slot(run[ref.loop], ref.arg);
     if (g.device) {
       // The value is the combination of the partial values of the warps in the staging copy of the device buffer.
-      for (int64_t k = 0; k < units; ++k) {
-        const char *p = &staging[(r * units + k) * 8];
-        if (ref.elem == "f64") {
-          double v;
-          std::memcpy(&v, p, 8);
-          combineInto<double>(slot, v, ref.kind);
-        } else if (ref.elem == "f32") {
-          float v;
-          std::memcpy(&v, p, 4);
-          combineInto<float>(slot, v, ref.kind);
-        } else {
-          int32_t v;
-          std::memcpy(&v, p, 4);
-          combineInto<int32_t>(slot, v, ref.kind);
-        }
-      }
+      const char *base = &staging[r * units * 8];
+      if (ref.elem == "f64") foldPartials<double>(slot, base, units, ref.kind);
+      else if (ref.elem == "f32") foldPartials<float>(slot, base, units, ref.kind);
+      else foldPartials<int32_t>(slot, base, units, ref.kind);
     } else if (ref.elem == "f64") combineInto<double>(slot, inv.resultAsDouble(r), ref.kind);
     else if (ref.elem == "f32") combineInto<float>(slot, static_cast<float>(inv.resultAsDouble(r)), ref.kind);
     else combineInto<int32_t>(slot, static_cast<int32_t>(inv.resultAsInt(r)), ref.kind);
@@ -853,8 +878,11 @@ int64_t Executor::stageDeviceReductions(const Plan::Group &g, const std::vector<
   const int64_t units = gpuReductionUnits(gpuBlockFor(gpuBlockOf(options()), g.recipe.rank), extent, g.recipe.rank);
   // No reductions: no staging (one partial per warp of a large grid is tens of MB to zero on the host at every call).
   if (count == 0) return units;
-  staging.assign(count * units * 8, 0);
-  char *base = static_cast<char *>(deviceScratch(staging.size()));
+  // The host copy is only a landing area for the device buffer (every unit is written by the kernel): kept between calls, so a
+  // large grid (one partial per warp: 15 MB at 7680^2) does not cost a fresh allocation, page faults and a zero fill per call.
+  const size_t bytes = count * units * 8;
+  if (staging.size() < bytes) staging.resize(bytes);
+  char *base = static_cast<char *>(deviceScratch(bytes));
   for (size_t r = 0; r < count; ++r) buffers.push_back(base + r * units * 8);
   return units;
 }
@@ -867,8 +895,9 @@ void Executor::runGroup(OPS_instance *instance, const Plan &plan, const Plan::Gr
   Snapshot snap = prepareGroup(g, run, opts.verify);
 
   std::vector<void *> reductionBuffers;
-  std::vector<char> staging;
+  std::vector<char> &staging = reductionStaging_;
   const int64_t units = g.device ? stageDeviceReductions(g, ranges, reductionBuffers, staging) : 0;
+  const size_t stagingBytes = reductionBuffers.size() * static_cast<size_t>(units) * 8;
 
   Invocation inv;
   std::string error;
@@ -893,7 +922,7 @@ void Executor::runGroup(OPS_instance *instance, const Plan &plan, const Plan::Gr
   inv.call(g.code->fn);
   if (g.device && !reductionBuffers.empty()) {
     // The copy waits for the kernel (default stream) and for the host to have the values.
-    mgpuMemcpy(staging.data(), reductionBuffers.front(), staging.size(), nullptr);
+    mgpuMemcpy(staging.data(), reductionBuffers.front(), stagingBytes, nullptr);
   }
   double seconds = since(t0);
   if (opts.trace) std::fprintf(stderr, "ops_jit:   %.6f s\n", seconds);
