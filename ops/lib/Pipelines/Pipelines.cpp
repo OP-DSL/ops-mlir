@@ -81,7 +81,7 @@ llvm::Error buildPlan(mlir::OpPassManager &pm, const OptionMap &o) {
   fuse.maxCost = o.getInt("max-cost", 0);
   fuse.costModel = o.getString("cost-model", "");
   if (!fuse.costModel.empty() && !costModelByName(fuse.costModel))
-    return pipelineError("option 'cost-model' must be a100 or mi250x, got '" + fuse.costModel + "'");
+    return pipelineError("option 'cost-model' must be a100, h100 or mi250x, got '" + fuse.costModel + "'");
   std::string margin = o.getString("cost-model-margin", "0.05");
   if (llvm::StringRef(margin).getAsDouble(fuse.costModelMargin) || fuse.costModelMargin < 0 || fuse.costModelMargin >= 1)
     return pipelineError("option 'cost-model-margin' must be a number in [0, 1), got '" + margin + "'");
@@ -357,7 +357,7 @@ void registerOPSPipelines(PipelineRegistry &registry) {
                  {"max-dats", "int", "group budget: distinct dats (0: no limit)"},
                  {"max-loads", "int", "group budget: distinct points read (0: no limit)"},
                  {"max-cost", "int", "group budget: body operations (0: no limit)"},
-                 {"cost-model", "string", "a100 or mi250x: join only where the fusion cost model predicts a gain (empty: no model)"},
+                 {"cost-model", "string", "a100, h100 or mi250x: join only where the fusion cost model predicts a gain (empty: no model)"},
                  {"cost-model-margin", "string", "the predicted gain a join needs, as a share of the time apart (default 0.05)"}},
                 buildPlan});
   registry.add({"ops-jit-cpu",

@@ -2,10 +2,11 @@
 // predicts the joined kernel faster than the two apart (by cost-model-margin).
 // RUN: ops-opt %s -ops-fuse-point-local=cost-model=mi250x | FileCheck %s
 // RUN: ops-opt %s -ops-fuse-point-local=cost-model=a100 | FileCheck %s
+// RUN: ops-opt %s -ops-fuse-point-local=cost-model=h100 | FileCheck %s
 // RUN: ops-opt %s -ops-fuse-point-local | FileCheck %s --check-prefix=NOMODEL
-// RUN: not ops-opt %s -ops-fuse-point-local=cost-model=h100 2>&1 | FileCheck %s --check-prefix=UNKNOWN
+// RUN: not ops-opt %s -ops-fuse-point-local=cost-model=v100 2>&1 | FileCheck %s --check-prefix=UNKNOWN
 
-// UNKNOWN: unknown cost model 'h100' (a100 or mi250x)
+// UNKNOWN: unknown cost model 'v100' (a100, h100 or mi250x)
 
 // b = 2a, then c = b + 1 over 4096^2 points: fused, b is forwarded (3 of the 4 streams of DRAM traffic remain). Joined.
 // CHECK-LABEL: ops.chain @producer_consumer

@@ -74,7 +74,7 @@ bool Options::set(const std::string &name, const std::string &value) {
     return true;
   }
   if (name == "OPS_JIT_FUSION_MODEL") {
-    if (value != "off" && value != "auto" && value != "a100" && value != "mi250x") return false;
+    if (value != "off" && value != "auto" && value != "a100" && value != "h100" && value != "mi250x") return false;
     fusionModel = value;
     return true;
   }

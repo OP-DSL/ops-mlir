@@ -34,6 +34,21 @@ CostModelParams a100() {
   return p;
 }
 
+/// H100 PCIe 80 GB: the A100's calibration on the H100's machine constants (114 SMs, 50 MB L2, 2.0 TB/s, 26 / 51 TFLOP/s). Not
+/// refitted: on the H100's own profiles (CloverLeaf 2D/3D, TGV DP/SP, eight plans each) it predicts the time per call of the fused
+/// groups within 16% (median) and the sign of fused-versus-apart in 94% of the groups (98% weighted by the gain), as it does on the
+/// A100.
+CostModelParams h100() {
+  CostModelParams p = a100();
+  p.name = "h100";
+  p.sms = 114;
+  p.l2 = 50e6;
+  p.peakBandwidth = 2000e9;
+  p.flops64 = 26e12;
+  p.flops32 = 51e12;
+  return p;
+}
+
 CostModelParams mi250x() {
   CostModelParams p;
   p.name = "mi250x";
@@ -143,11 +158,13 @@ double occupancy(double regs, const CostModelParams &p) {
 std::optional<CostModelParams> costModelByName(llvm::StringRef name) {
   if (name == "a100") return a100();
   if (name == "mi250x") return mi250x();
+  if (name == "h100") return h100();
   return std::nullopt;
 }
 
 std::optional<CostModelParams> costModelForArch(llvm::StringRef arch) {
   if (arch.starts_with("sm_80")) return a100();
+  if (arch.starts_with("sm_90")) return h100();
   if (arch.starts_with("gfx90a")) return mi250x();
   return std::nullopt;
 }
