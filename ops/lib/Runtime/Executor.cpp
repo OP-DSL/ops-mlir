@@ -1,5 +1,7 @@
 #include "ops-mlir/Runtime/Executor.h"
 
+#include "ops-mlir/Analysis/FusionCostModel.h"
+
 #include "ops-mlir/Analysis/KernelMetrics.h"
 
 #include "ops-mlir/Dialect/OPS/IR/OPSOps.h"
@@ -378,9 +380,16 @@ PipelineSettings pipelineSettingsFor(const Options &o, ops_kernel_descriptor *fi
   s.recomputeMaxCost = o.recomputeMaxCost;
   // Group budgets: -1 is the default of the target (none on the CPU).
   const bool device = first && first->isdevice;
-  s.fusionMaxDats = o.fusionMaxDats >= 0 ? o.fusionMaxDats : (device ? 40 : 6);
+  // The fusion cost model of the device (OPS_JIT_FUSION_MODEL); it takes the place of the default group budgets.
+  if (device && o.fusionModel != "off") {
+    if (o.fusionModel != "auto") s.costModel = o.fusionModel;
+    else if (auto m = costModelForArch(o.gpuArch.empty() ? opdsl::gpu::gpuDeviceArch() : o.gpuArch)) s.costModel = m->name;
+    s.costModelMargin = o.fusionModelMargin;
+  }
+  const bool modelled = !s.costModel.empty();
+  s.fusionMaxDats = o.fusionMaxDats >= 0 ? o.fusionMaxDats : (modelled ? 0 : device ? 40 : 6);
   s.fusionMaxLoads = o.fusionMaxLoads >= 0 ? o.fusionMaxLoads : 0;
-  s.fusionMaxCost = o.fusionMaxCost >= 0 ? o.fusionMaxCost : (device ? 300 : 0);
+  s.fusionMaxCost = o.fusionMaxCost >= 0 ? o.fusionMaxCost : (modelled ? 0 : device ? 300 : 0);
   s.specialize = o.specialize;
   s.soa = ops_lazy_soa(first->block->instance) != 0;
   s.fma = o.fma;
@@ -1000,7 +1009,20 @@ std::shared_ptr<Plan> Executor::buildPlan(ops_kernel_descriptor **run, int n, co
         chain.walk([&](ParLoopOp loop) {
           if (!rv || rv.empty()) return;
           auto range = cast<DenseI64ArrayAttr>(rv[0]).asArrayRef();
-          pg.metricsJson = computeKernelMetrics(loop, range).toJson();
+          KernelMetrics km = computeKernelMetrics(loop, range);
+          pg.metricsJson = km.toJson();
+          // The fusion cost model's prediction for this group on this device (validation of the model in the runtime).
+          if (pg.device) {
+            static const std::optional<CostModelParams> params =
+                costModelForArch(opts.gpuArch.empty() ? std::string(opdsl::gpu::gpuDeviceArch()) : opts.gpuArch);
+            if (params) {
+              char buf[160];
+              std::snprintf(buf, sizeof buf, ", \"model\": {\"name\": \"%s\", \"seconds\": %.9g, \"bytes\": %.9g, \"regs\": %.4g}}",
+                            params->name.c_str(), predictSeconds(km, *params), predictBytes(km, *params), predictRegisters(km, *params));
+              pg.metricsJson.pop_back(); // the closing brace
+              pg.metricsJson += buf;
+            }
+          }
         });
       }
       // The OPS names of the group's dats, in the order of its operands (= the order of the metrics' dats).

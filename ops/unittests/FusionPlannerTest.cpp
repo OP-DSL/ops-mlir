@@ -261,6 +261,28 @@ OPDSL_TEST(FusionPlanner, GroupBudgets) {
   OPDSL_EXPECT_EQ(planOf(q, o).blockedBy["budget"], size_t(1));
 }
 
+OPDSL_TEST(FusionPlanner, CostModelHook) {
+  // Three independent loops: joined without a verdict; a hook that refuses any group of two keeps pairs apart, and is asked
+  // with the group so far in execution order.
+  std::vector<LoopSpec> q = {loop({wr(1)}), loop({wr(2)}), loop({wr(3)})};
+  FusionOptions o;
+  OPDSL_EXPECT_EQ(plan(q, o), "0,1,2");
+  std::vector<std::vector<size_t>> asked;
+  o.accept = [&](llvm::ArrayRef<size_t> group, size_t loop) {
+    asked.push_back(std::vector<size_t>(group.begin(), group.end()));
+    asked.back().push_back(loop);
+    return group.size() < 1;
+  };
+  OPDSL_EXPECT_EQ(plan(q, o), "0|1|2");
+  OPDSL_EXPECT_EQ(planOf(q, o).blockedBy["model"], size_t(2));
+  OPDSL_EXPECT(!asked.empty() && asked.front() == (std::vector<size_t>{0, 1}));
+  // Only the join of loop 2: "0,1|2".
+  o.accept = [](llvm::ArrayRef<size_t>, size_t loop) { return loop != 2; };
+  OPDSL_EXPECT_EQ(plan(q, o), "0,1|2");
+  o.reorder = false; // the consecutive planner asks too
+  OPDSL_EXPECT_EQ(plan(q, o), "0,1|2");
+}
+
 OPDSL_TEST(FusionPlanner, GroupSizeCap) {
   std::vector<LoopSpec> q;
   for (int i = 0; i < 5; ++i) q.push_back(loop({wr(i + 1)}));

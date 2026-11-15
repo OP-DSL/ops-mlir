@@ -101,6 +101,20 @@ guarded members and recomputation.
   group consumed the value itself and nothing later in the chain touches it (`unsafe`: the host or a later flush may read it). Verify mode
   does not compare the dats whose stores were removed (`ops.dead_dats`); `OPS_JIT_CHECKSUM` compares whole runs instead.
 
+**Fusion cost model** (`Analysis/FusionCostModel`, opt-in: `cost-model=` of `ops-fuse-point-local` and `ops-jit-plan`,
+`OPS_JIT_FUSION_MODEL`). The group budgets are a blunt proxy; the cost model predicts the time of one GPU kernel from its static
+measures (`KernelMetrics`: per dat the element size, components, access and stencil extent; loads, distinct points read, stores;
+arithmetic by class; the values live at once) and asks, for each join the other rules allow, whether the group with the loop is
+predicted at least `cost-model-margin` faster than the group and the loop apart. The candidate group's measures are composed from the
+loops' own (dats merged by identity with united stencils, a zero-offset read of a dat an earlier member stored forwarded; every store
+kept, since the dead writes are decided later). Time = launch + max(memory, arithmetic) + reduction read-back, where memory is the DRAM
+bytes (compulsory traffic, stencil reuse by layer conditions in a share of the last-level cache with a sharp loss past it, the
+sector granularity along x) over the bandwidth that Little's law allows at the occupancy of the predicted registers (a linear fit on
+live words, dats, distinct points read and body size), less with many concurrent streams. The parameters are calibrated per machine on
+the unfused loops of CloverLeaf 2D/3D and TGV (`OPS_JIT_PROFILE` records the measures and, on a known device, the model's prediction
+for every group) and kept in tables (`a100`, `mi250x`; `auto` picks by the device architecture). A recomputed producer is not
+modelled.
+
 ## 5. Frontends (providers A and F)
 
 Both providers fill the same `KernelSummary` and write the manifest with `common/Manifest.cpp`; they differ only in the importer id

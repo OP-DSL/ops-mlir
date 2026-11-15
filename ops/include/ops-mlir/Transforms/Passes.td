@@ -74,6 +74,11 @@ def FusePointLocal : Pass<"ops-fuse-point-local", "::mlir::ModuleOp"> {
     offset (under `ops.point_in` of the shifted producer range, with the memory value otherwise, when the producer's
     range does not contain every point read). The stencils of the fused operands grow accordingly; the recomputed
     operands are recorded in `ops.forwarded`.
+
+    With `cost-model`, a join that every rule allows is only taken if the machine's fusion cost model
+    (Analysis/FusionCostModel) predicts the group with the loop at least `cost-model-margin` faster than the group and
+    the loop as separate kernels. The measures of each loop (KernelMetrics over its concrete range) are composed into
+    those of the candidate group; a recomputed producer is not modelled.
   }];
   let options = [
     Option<"maxLoops", "max-loops", "int64_t", /*default=*/"8", "upper bound on the loops of a group">,
@@ -93,7 +98,12 @@ def FusePointLocal : Pass<"ops-fuse-point-local", "::mlir::ModuleOp"> {
     Option<"maxDats", "max-dats", "int64_t", /*default=*/"0", "most distinct dats per group (0: no limit)">,
     Option<"maxLoads", "max-loads", "int64_t", /*default=*/"0",
            "most distinct points (dat, offset) read per group, recomputations included (0: no limit)">,
-    Option<"maxCost", "max-cost", "int64_t", /*default=*/"0", "most body operations per group (0: no limit)">
+    Option<"maxCost", "max-cost", "int64_t", /*default=*/"0", "most body operations per group (0: no limit)">,
+    Option<"costModel", "cost-model", "std::string", /*default=*/"\"\"",
+           "a loop joins a group only if the fusion cost model of this machine (a100, mi250x) predicts the joined kernel "
+           "faster than the two apart; empty: no model">,
+    Option<"costModelMargin", "cost-model-margin", "double", /*default=*/"0.05",
+           "the predicted gain a join needs, as a share of the time apart">
   ];
   let dependentDialects = ["::ops_mlir::ops::OPSDialect", "::mlir::arith::ArithDialect", "::mlir::scf::SCFDialect"];
 }

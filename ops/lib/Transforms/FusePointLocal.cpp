@@ -1,4 +1,6 @@
+#include "ops-mlir/Analysis/FusionCostModel.h"
 #include "ops-mlir/Analysis/FusionPlanner.h"
+#include "ops-mlir/Analysis/KernelMetrics.h"
 #include "ops-mlir/Transforms/Passes.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -133,6 +135,10 @@ struct FusePointLocalPass : public impl::FusePointLocalBase<FusePointLocalPass> 
       getOperation().emitError("ops-fuse-point-local: unknown placement '") << placement << "' (earliest, latest or traffic)";
       return signalPassFailure();
     }
+    if (!costModel.empty() && !costModelByName(costModel)) {
+      getOperation().emitError("ops-fuse-point-local: unknown cost model '") << costModel << "' (a100 or mi250x)";
+      return signalPassFailure();
+    }
     for (ChainOp chain : getOperation().getOps<ChainOp>())
       if (failed(fuseChain(chain))) return signalPassFailure();
   }
@@ -161,6 +167,34 @@ struct FusePointLocalPass : public impl::FusePointLocalBase<FusePointLocalPass> 
     opts.placement = placement == "latest"    ? FusionOptions::Placement::Latest
                      : placement == "traffic" ? FusionOptions::Placement::Traffic
                                               : FusionOptions::Placement::Earliest;
+    // The cost model's verdict: the group with the loop against the two apart, from the loops' own measures.
+    std::optional<CostModelParams> model = costModel.empty() ? std::nullopt : costModelByName(costModel);
+    std::vector<KernelMetrics> measures;
+    std::vector<std::vector<int>> datIds;
+    std::vector<double> alone;
+    if (model) {
+      for (const LoopInfo &l : loops) {
+        measures.push_back(computeKernelMetrics(l.op, l.range));
+        std::vector<int> ids;
+        for (const DatMetrics &d : measures.back().dats) ids.push_back(d.operand < l.args.size() ? l.args[d.operand].dat : -1);
+        datIds.push_back(std::move(ids));
+        alone.push_back(predictSeconds(measures.back(), *model));
+      }
+      const double margin = costModelMargin;
+      opts.accept = [&, margin](ArrayRef<size_t> group, size_t loop) {
+        std::vector<const KernelMetrics *> ms;
+        std::vector<std::vector<int>> ids;
+        for (size_t g : group) {
+          ms.push_back(&measures[g]);
+          ids.push_back(datIds[g]);
+        }
+        const double before = group.size() == 1 ? alone[group.front()] : predictSeconds(composeMetrics(ms, ids), *model);
+        ms.push_back(&measures[loop]);
+        ids.push_back(datIds[loop]);
+        const double joined = predictSeconds(composeMetrics(ms, ids), *model);
+        return joined <= (before + alone[loop]) * (1 - margin);
+      };
+    }
     FusionPlan plan = planFusion(loops, opts);
     // The planner's measures of each kernel, for diagnostics and for calibrating the budgets.
     auto metrics = [&](const FusedGroup &g) {

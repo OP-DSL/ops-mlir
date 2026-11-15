@@ -150,6 +150,7 @@ FusionPlan planConsecutive(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &
       ok = compatible(groupAcc, nextAcc) &&
            rangeJoin(state, loop.range, loop.hasNonLocalAccess(), options, box, guarded);
     }
+    if (ok && options.accept) ok = options.accept(group.loops, i);
     if (!ok) {
       startGroup(i);
       continue;
@@ -387,6 +388,10 @@ FusionPlan planDag(llvm::ArrayRef<LoopInfo> loops, const FusionOptions &options)
       if (guarded && options.guardedNeedsSharing && loop.range != grp.state.range &&
           llvm::none_of(loop.args, [&](const ArgInfo &a) { return grp.dats.count(a.dat) > 0; })) {
         whyNot.insert("sharing");
+        continue;
+      }
+      if (options.accept && !options.accept(grp.loops, j)) {
+        whyNot.insert("model");
         continue;
       }
       if (options.placement == FusionOptions::Placement::Traffic) {

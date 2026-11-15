@@ -65,6 +65,7 @@ KernelMetrics computeKernelMetrics(ParLoopOp loop, llvm::ArrayRef<int64_t> range
       d.ncomp = t.getNcomp();
       d.radLo.assign(m.rank, 0);
       d.radHi.assign(m.rank, 0);
+      d.operand = i;
       m.dats.push_back(d);
     }
     accOf[loop.getAccessorArg(i)] = it->second;

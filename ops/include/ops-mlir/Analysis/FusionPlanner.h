@@ -24,6 +24,7 @@
 #include "ops-mlir/Analysis/ChainDependence.h"
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -64,6 +65,9 @@ struct FusionOptions {
   /// A loop only joins a group of a different range (guarded) if it shares a dat with it: otherwise the bounding-box launch
   /// saves a launch and nothing else.
   bool guardedNeedsSharing = true;
+  /// A cost model's verdict on a join that every other rule allows: `group` are the loops of the group so far (in execution
+  /// order), `loop` the candidate. False keeps the loop out of that group (diagnostic "model"). Empty: every join is taken.
+  std::function<bool(llvm::ArrayRef<size_t> group, size_t loop)> accept;
 };
 
 struct FusedGroup {
@@ -85,7 +89,7 @@ struct FusionPlan {
   /// blocking edge to a member), "order" (joining would put it before a kernel it depends on), "range"
   /// (bounding-box / guard rule), "size" (group size cap), "block" (different block, rank or axes), "recompute" (a
   /// recomputable edge that the group's other members or the recomputation budget rule out), "budget" (the group budgets
-  /// of FusionOptions), "sharing" (a guarded join with no dat in common).
+  /// of FusionOptions), "sharing" (a guarded join with no dat in common), "model" (FusionOptions::accept said no).
   std::map<std::string, size_t> blockedBy;
 
   /// Number of loops that execute in a different position relative to the others than program order (0 for

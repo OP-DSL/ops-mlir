@@ -22,6 +22,10 @@ struct Options {
   std::string fusionPlacement = "earliest"; ///< OPS_JIT_FUSION_PLACEMENT
   bool fusionGuarded = true;     ///< OPS_JIT_FUSION_GUARDED: fuse loops of different ranges over their bounding box
   double fusionBoxRatio = 1.0;   ///< OPS_JIT_FUSION_BOX_RATIO: largest box volume / sum of the members' volumes
+  /// OPS_JIT_FUSION_MODEL: off, auto (the device's parameter set, none on the CPU), a100 or mi250x: a loop joins a group only
+  /// where the fusion cost model predicts a gain (FusePointLocal cost-model); with a model the group budgets default to none
+  std::string fusionModel = "off";
+  double fusionModelMargin = 0.05; ///< OPS_JIT_FUSION_MODEL_MARGIN: the predicted gain a join needs (share of the time apart)
   std::string deadWrites = "safe"; ///< OPS_JIT_DEAD_WRITES: off | safe | unsafe (ops-eliminate-dead-writes)
   bool fusionRecompute = false;  ///< OPS_JIT_FUSION_RECOMPUTE: fuse across stencil reads by recomputing the producer (one process)
   int recomputeMaxOffsets = 16;  ///< OPS_JIT_RECOMPUTE_MAX_OFFSETS

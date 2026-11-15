@@ -1,5 +1,7 @@
 #include "ops-mlir/Pipelines/Pipelines.h"
 
+#include "ops-mlir/Analysis/FusionCostModel.h"
+
 #include "ops-mlir/Conversion/Passes.h"
 #include "ops-mlir/Transforms/Passes.h"
 
@@ -77,6 +79,12 @@ llvm::Error buildPlan(mlir::OpPassManager &pm, const OptionMap &o) {
   fuse.maxDats = o.getInt("max-dats", 0);
   fuse.maxLoads = o.getInt("max-loads", 0);
   fuse.maxCost = o.getInt("max-cost", 0);
+  fuse.costModel = o.getString("cost-model", "");
+  if (!fuse.costModel.empty() && !costModelByName(fuse.costModel))
+    return pipelineError("option 'cost-model' must be a100 or mi250x, got '" + fuse.costModel + "'");
+  std::string margin = o.getString("cost-model-margin", "0.05");
+  if (llvm::StringRef(margin).getAsDouble(fuse.costModelMargin) || fuse.costModelMargin < 0 || fuse.costModelMargin >= 1)
+    return pipelineError("option 'cost-model-margin' must be a number in [0, 1), got '" + margin + "'");
   EliminateDeadWritesOptions dead;
   dead.mode = o.getString("dead-writes", "off");
   if (dead.mode != "off" && dead.mode != "safe" && dead.mode != "unsafe")
@@ -348,7 +356,9 @@ void registerOPSPipelines(PipelineRegistry &registry) {
                  {"recompute-max-cost", "int", "largest producer (body operations) that is recomputed"},
                  {"max-dats", "int", "group budget: distinct dats (0: no limit)"},
                  {"max-loads", "int", "group budget: distinct points read (0: no limit)"},
-                 {"max-cost", "int", "group budget: body operations (0: no limit)"}},
+                 {"max-cost", "int", "group budget: body operations (0: no limit)"},
+                 {"cost-model", "string", "a100 or mi250x: join only where the fusion cost model predicts a gain (empty: no model)"},
+                 {"cost-model-margin", "string", "the predicted gain a join needs, as a share of the time apart (default 0.05)"}},
                 buildPlan});
   registry.add({"ops-jit-cpu",
                 "lower a group to the LLVM dialect for the host CPU",
@@ -407,6 +417,8 @@ std::string planPipelineOptions(const PipelineSettings &s) {
   if (!s.fusion) return "max-loops=1" + dead;
   char ratio[32];
   std::snprintf(ratio, sizeof ratio, "%g", s.fusionBoxRatio);
+  char margin[32];
+  std::snprintf(margin, sizeof margin, "%g", s.costModelMargin);
   return "max-loops=" + std::to_string(s.fusionMax) + " reorder=" + (s.fusionReorder ? "true" : "false") + " placement=" + s.fusionPlacement +
          " guarded=" + (s.fusionGuarded ? "true" : "false") + " box-ratio=" + ratio + dead +
          (s.fusionRecompute ? " recompute=true recompute-max-offsets=" + std::to_string(s.recomputeMaxOffsets) +
@@ -415,7 +427,8 @@ std::string planPipelineOptions(const PipelineSettings &s) {
          (s.fusionMaxDats || s.fusionMaxLoads || s.fusionMaxCost
               ? " max-dats=" + std::to_string(s.fusionMaxDats) + " max-loads=" + std::to_string(s.fusionMaxLoads) +
                     " max-cost=" + std::to_string(s.fusionMaxCost)
-              : std::string());
+              : std::string()) +
+         (s.costModel.empty() ? std::string() : " cost-model=" + s.costModel + " cost-model-margin=" + margin);
 }
 
 std::array<int64_t, 3> gpuBlockFor(const std::string &option, int rank) {

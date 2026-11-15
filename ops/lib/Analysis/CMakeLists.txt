@@ -1,6 +1,7 @@
 add_mlir_library(OPSMLIRAnalysis
   Footprint.cpp
   ChainDependence.cpp
+  FusionCostModel.cpp
   FusionPlanner.cpp
   KernelMetrics.cpp
   Passes.cpp

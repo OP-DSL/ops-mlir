@@ -31,6 +31,7 @@ struct DatMetrics {
   int64_t writePoints = 0;
   int64_t loads = 0, stores = 0;       ///< memory operations in the body
   llvm::SmallVector<int64_t, 3> radLo, radHi; ///< smallest / largest offset read, per dimension (OPS order)
+  unsigned operand = 0; ///< the loop's first operand on this dat (its index in ParLoopOp::getDats())
 };
 
 struct KernelMetrics {
