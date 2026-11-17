@@ -52,9 +52,9 @@ struct CostModelParams {
   double regs[5] = {16, 1, 0, 0, 0}; ///< registers = r0 + r1 live words + r2 dats + r3 distinct loads + r4 ln(1+ops)
 };
 
-/// Parameters by name: "a100" (A100 PCIe 40GB), "h100" (H100 PCIe 80GB), "mi250x" (one MI250X GCD); std::nullopt for an unknown name.
+/// Parameters by name: "a100" (A100 PCIe 40GB), "h100" (H100 PCIe 80GB), "mi250x" (one MI250X GCD), "mi300a" (one MI300A); std::nullopt for an unknown name.
 std::optional<CostModelParams> costModelByName(llvm::StringRef name);
-/// The parameter set for a device architecture ("sm_80" -> a100, "sm_90" -> h100, "gfx90a" -> mi250x), or std::nullopt.
+/// The parameter set for a device architecture ("sm_80" -> a100, "sm_90" -> h100, "gfx90a" -> mi250x, "gfx942" -> mi300a), or std::nullopt.
 std::optional<CostModelParams> costModelForArch(llvm::StringRef arch);
 
 /// Predicted registers per thread.

@@ -42,7 +42,7 @@ struct PipelineSettings {
   int64_t recomputeMaxOffsets = 16;
   int64_t recomputeMaxCost = 200;
   int64_t fusionMaxDats = 0, fusionMaxLoads = 0, fusionMaxCost = 0; ///< group budgets (0: no limit)
-  std::string costModel;          ///< fusion cost model of the machine (a100, mi250x); empty: none
+  std::string costModel;          ///< fusion cost model of the machine (a100, h100, mi250x, mi300a); empty: none
   double costModelMargin = 0.05;  ///< predicted gain a join needs
   // lowering, both targets
   std::string specialize = "none"; ///< none, ranges or shapes

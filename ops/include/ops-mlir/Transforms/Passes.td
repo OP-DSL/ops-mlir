@@ -100,7 +100,7 @@ def FusePointLocal : Pass<"ops-fuse-point-local", "::mlir::ModuleOp"> {
            "most distinct points (dat, offset) read per group, recomputations included (0: no limit)">,
     Option<"maxCost", "max-cost", "int64_t", /*default=*/"0", "most body operations per group (0: no limit)">,
     Option<"costModel", "cost-model", "std::string", /*default=*/"\"\"",
-           "a loop joins a group only if the fusion cost model of this machine (a100, h100, mi250x) predicts the joined kernel "
+           "a loop joins a group only if the fusion cost model of this machine (a100, h100, mi250x, mi300a) predicts the joined kernel "
            "faster than the two apart; empty: no model">,
     Option<"costModelMargin", "cost-model-margin", "double", /*default=*/"0.05",
            "the predicted gain a join needs, as a share of the time apart">

@@ -78,6 +78,40 @@ CostModelParams mi250x() {
   return p;
 }
 
+/// One MI300A (a 6-XCD APU: 228 CUs, 4 MB of L2 per XCD, a 256 MB Infinity Cache, HBM3 at 5.3 TB/s). Calibrated on the unfused groups of
+/// CloverLeaf 2D/3D and TGV DP/SP (7680^2, 384^3; the 128-byte L2 line is the access granularity); validated on the fused groups of
+/// seven plans per case: the sign of fused-versus-apart is right for 94% of the groups (94% weighted by the gain), the time per call
+/// within 26% (median). Unlike the MI250X, a stencil layer of a large fused group stays cached (the quarter of the Infinity Cache
+/// counted here holds them: with an effective 2-6 MB as on the MI250X the decisions lose 2-3 points) and many concurrent streams cost
+/// no bandwidth. The fitted bandwidth share (0.43 of the peak) is below what the largest kernels reach (about 3.2 TB/s of 5.3), so
+/// large groups are over-predicted by about 1.4x.
+CostModelParams mi300a() {
+  CostModelParams p;
+  p.name = "mi300a";
+  p.amd = true;
+  p.sms = 228;
+  p.wave = 64;
+  p.sector = 128;
+  p.l2 = 256e6;
+  p.peakBandwidth = 5300e9;
+  p.flops64 = 61.3e12;
+  p.flops32 = 122.6e12;
+  p.launchUs = 12.436;
+  p.latencyNs = 5;
+  p.efficiency = 0.433;
+  p.computeFactor = 3.439;
+  p.reductionNs = 0.698;
+  p.streamThreshold = 24.077;
+  p.streamSlope = 0;
+  p.streamFloor = 1;
+  p.pageStreams = false;
+  p.cacheFraction = 0.25;
+  p.layerPower = 1;
+  const double regs[5] = {15.836, 2.328, -1.148, 2.134, -4.537};
+  std::copy(regs, regs + 5, p.regs);
+  return p;
+}
+
 double flopsOf(const KernelMetrics &m) {
   return m.fadd + m.fmul + 8.0 * m.fdiv + 8.0 * m.fsqrt + 20.0 * m.ftrans + m.fcmp + m.select + 0.5 * m.intOps + 0.5 * m.casts;
 }
@@ -158,6 +192,7 @@ double occupancy(double regs, const CostModelParams &p) {
 std::optional<CostModelParams> costModelByName(llvm::StringRef name) {
   if (name == "a100") return a100();
   if (name == "mi250x") return mi250x();
+  if (name == "mi300a") return mi300a();
   if (name == "h100") return h100();
   return std::nullopt;
 }
@@ -166,6 +201,7 @@ std::optional<CostModelParams> costModelForArch(llvm::StringRef arch) {
   if (arch.starts_with("sm_80")) return a100();
   if (arch.starts_with("sm_90")) return h100();
   if (arch.starts_with("gfx90a")) return mi250x();
+  if (arch.starts_with("gfx942")) return mi300a();
   return std::nullopt;
 }
 

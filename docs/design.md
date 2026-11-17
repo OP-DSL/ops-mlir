@@ -121,7 +121,7 @@ bytes (compulsory traffic, stencil reuse by layer conditions in a share of the l
 sector granularity along x) over the bandwidth that Little's law allows at the occupancy of the predicted registers (a linear fit on
 live words, dats, distinct points read and body size), less with many concurrent streams. The parameters are calibrated per machine on
 the unfused loops of CloverLeaf 2D/3D and TGV (`OPS_JIT_PROFILE` records the measures and, on a known device, the model's prediction
-for every group) and kept in tables (`a100`, `h100`, `mi250x`; `auto` picks by the device architecture; the `h100` entry is the A100's calibration on the H100's machine constants). A recomputed producer is not
+for every group) and kept in tables (`a100`, `h100`, `mi250x`, `mi300a`; `auto` picks by the device architecture; the `h100` entry is the A100's calibration on the H100's machine constants). A recomputed producer is not
 modelled.
 
 ## 5. Frontends (providers A and F)

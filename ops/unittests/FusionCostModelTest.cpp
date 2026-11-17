@@ -59,7 +59,7 @@ OPDSL_TEST(FusionCostModel, ComposeForwardsAndMergesDats) {
 }
 
 OPDSL_TEST(FusionCostModel, ForwardingPaysUnrelatedDoesNot) {
-  for (const char *name : {"a100", "h100", "mi250x"}) {
+  for (const char *name : {"a100", "h100", "mi250x", "mi300a"}) {
     CostModelParams cm = *costModelByName(name);
     const int64_t n = 4096;
     KernelMetrics p = loop({dat(true, false), dat(false, true)}, n);
@@ -75,6 +75,7 @@ OPDSL_TEST(FusionCostModel, ForwardingPaysUnrelatedDoesNot) {
   }
   OPDSL_EXPECT(!costModelByName("v100"));
   OPDSL_EXPECT_EQ(costModelForArch("gfx90a")->name, std::string("mi250x"));
+  OPDSL_EXPECT_EQ(costModelForArch("gfx942")->name, std::string("mi300a"));
   OPDSL_EXPECT_EQ(costModelForArch("sm_80")->name, std::string("a100"));
   OPDSL_EXPECT_EQ(costModelForArch("sm_90")->name, std::string("h100"));
   OPDSL_EXPECT(!costModelForArch("sm_70"));

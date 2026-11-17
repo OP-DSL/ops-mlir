@@ -136,7 +136,7 @@ struct FusePointLocalPass : public impl::FusePointLocalBase<FusePointLocalPass> 
       return signalPassFailure();
     }
     if (!costModel.empty() && !costModelByName(costModel)) {
-      getOperation().emitError("ops-fuse-point-local: unknown cost model '") << costModel << "' (a100, h100 or mi250x)";
+      getOperation().emitError("ops-fuse-point-local: unknown cost model '") << costModel << "' (a100, h100, mi250x or mi300a)";
       return signalPassFailure();
     }
     for (ChainOp chain : getOperation().getOps<ChainOp>())
